@@ -11,6 +11,12 @@ exec command -v dbus-update-activation-environment >/dev/null 2>&1 && dbus-updat
 # Kanshi — automatic display management
 exec kanshi
 
+# Clamshell mode — when the lid is closed and an external display is active,
+# disable the internal panel and keep the session on the external output.
+# logind keeps the system running because HandleLidSwitchDocked defaults to
+# "ignore". See scripts/sway-lid.
+exec_always sh -c 'mkdir -p "$HOME/.local/state" && exec "$HOME/.config/sway/scripts/sway-lid" >>"$HOME/.local/state/sway-lid.log" 2>&1'
+
 # Noctalia shell (bar, launcher, notifications, wallpaper, lock screen, OSD...)
 # Requires org.bluez to exist on the system bus. If bluetoothd is not active,
 # Noctalia blocks for ~25 s in "initServices" waiting for the BlueZ agent.
@@ -33,5 +39,6 @@ exec_always sh -c 'gsettings set $gnome-schema gtk-theme Adwaita-dark >/dev/null
 # exec swaymsg "workspace 1; exec zen"
 # exec swaymsg "workspace 2; exec kitty -e fastfetch"
 
-# tmux — background server (no window)
-exec tmux new-session -d -s main 2>/dev/null || true
+# Terminal multiplexer — start the tmux server in the background when tmux is
+# selected; herdr starts its server on demand, so this is a no-op for herdr.
+exec sessionizer --daemon 2>/dev/null || true

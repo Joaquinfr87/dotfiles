@@ -12,25 +12,32 @@ log_step "Installing essential system packages and CLI tools"
 
 require_debian_13
 pkg_update
-pkg_install \
-  git \
-  curl \
-  wget \
-  unzip \
-  tar \
-  xz-utils \
-  build-essential \
-  zsh \
-  tmux \
-  fzf \
-  ripgrep \
-  fd-find \
-  tree \
-  htop \
-  fastfetch \
-  ca-certificates \
-  direnv \
+
+# tmux is only installed when it is the selected multiplexer. herdr comes from
+# its own release installer in 02-cli-tools.sh.
+BASE_PACKAGES=(
+  git
+  curl
+  wget
+  unzip
+  tar
+  xz-utils
+  build-essential
+  zsh
+  fzf
+  ripgrep
+  fd-find
+  tree
+  htop
+  fastfetch
+  ca-certificates
+  direnv
   git-delta
+)
+if [[ "${DOTFILES_MULTIPLEXER:-tmux}" == "tmux" ]]; then
+  BASE_PACKAGES+=(tmux)
+fi
+pkg_install "${BASE_PACKAGES[@]}"
 
 # Debian ships fd as "fdfind"; expose it as "fd"
 if has_cmd fdfind && ! has_cmd fd; then

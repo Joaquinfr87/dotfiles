@@ -33,6 +33,9 @@ profile laptop_dp {
 }
 
 # --- 4. Laptop with lid closed + HDMI display (Clamshell) ---
+# Only used on laptops that physically disconnect the internal panel when the
+# lid closes. On models where eDP-1 stays connected (like this one), the
+# sway-lid script handles clamshell mode instead.
 profile laptop_clamshell {
     output eDP-1 disable
     output HDMI-A-1 enable position 0,0 mode 1920x1080@60Hz

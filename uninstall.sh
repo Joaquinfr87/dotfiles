@@ -341,12 +341,22 @@ if has_cmd fc-cache; then
   run_sudo fc-cache -f /usr/local/share/fonts >/dev/null 2>&1 || true
 fi
 
-log_info "Removing Tmux plugins..."
-rm -rf "$HOME/.config/tmux/plugins"
+log_info "Removing Tmux plugins and herdr..."
+HERDR_BIN=""
+if [[ -x "$HOME/.local/bin/herdr" ]]; then
+  HERDR_BIN="$HOME/.local/bin/herdr"
+elif has_cmd herdr; then
+  HERDR_BIN="$(command -v herdr)"
+fi
+if [[ -n "$HERDR_BIN" ]]; then
+  timeout 5 "$HERDR_BIN" server stop >/dev/null 2>&1 || true
+fi
+rm -rf "$HOME/.config/tmux/plugins" "$HOME/.config/herdr"
+rm -f "$HOME/.local/bin/herdr"
 
-log_info "Removing dot-sync and tmux-sessionizer symlinks..."
-rm -f "$HOME/.local/bin/tmux-sessionizer" "$HOME/.local/bin/dot-sync"
-run_sudo rm -f /usr/local/bin/tmux-sessionizer /usr/local/bin/dot-sync 2>/dev/null || true
+log_info "Removing dot-sync and multiplexer launchers..."
+rm -f "$HOME/.local/bin/tmux-sessionizer" "$HOME/.local/bin/dot-sync" "$HOME/.local/bin/sessionizer"
+run_sudo rm -f /usr/local/bin/tmux-sessionizer /usr/local/bin/dot-sync /usr/local/bin/sessionizer 2>/dev/null || true
 
 # ------------------------------------------------------------------------------
 # 6. Development tools and AI agents (optional)
@@ -381,10 +391,12 @@ CONFIGS_TO_REMOVE=(
   "$HOME/.config/kanshi"
   "$HOME/.config/nvim"
   "$HOME/.config/tmux"
+  "$HOME/.config/herdr"
   "$HOME/.config/starship.toml"
   "$HOME/.config/git"
   "$HOME/.local/state/noctalia"
   "$HOME/.dotfiles_profile"
+  "$HOME/.dotfiles_multiplexer"
 )
 
 for cfg in "${CONFIGS_TO_REMOVE[@]}"; do

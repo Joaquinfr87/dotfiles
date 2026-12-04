@@ -6,7 +6,7 @@
 
 Modular, polished and professional work environment for **Debian 13 (trixie)** with the **Gruvbox Material Dark** palette.
 
-The project includes a **guided 100% CLI installer** where you can customize your environment (Desktop or Server), pick your favorite prompt (**Starship** or **Oh My Zsh + p10k**), and toggle `[X]` / `[ ]` checkboxes for the extra tools you want (**Node.js, pnpm, Docker, OpenCode, Freebuff, Codex, AGY**).
+The project includes a **guided 100% CLI installer** where you can customize your environment (Desktop or Server), pick your favorite prompt (**Starship** or **Oh My Zsh + p10k**), choose your terminal multiplexer (**herdr** or **tmux**), and toggle `[X]` / `[ ]` checkboxes for the extra tools you want (**Node.js, pnpm, Docker, OpenCode, Freebuff, Codex, AGY**).
 
 > **No external dependencies such as GNU Stow:** synchronization is done with clean copies (`cp`) managed by [`bin/dot-sync`](bin/dot-sync) with **automatic backups** in `~/.dotfiles_backup/`.
 
@@ -68,7 +68,7 @@ The installer walks you through the following steps:
   6) Exit
 ```
 * **Full Desktop:** installs Sway, Noctalia v5, Noctalia Greeter (`greetd` login), PipeWire audio, the `bluetuith` Bluetooth TUI, Iosevka fonts (IosevkaTerm Nerd Font for the terminal, vanilla Iosevka for the GUI), Kitty and Zen Browser. It configures automatic resolution profiles for laptops (768p) and external monitors/desktops (1080p). At the end it switches the network backend to **NetworkManager** (disabling `ifupdown`) so Noctalia's network widget and Control Center work out of the box.
-* **SSH Server:** installs only CLI tools, Neovim (LazyVim), Tmux with persistence and Git (no graphical packages).
+* **SSH Server:** installs only CLI tools, Neovim (LazyVim), the selected multiplexer (herdr or tmux with persistence) and Git (no graphical packages).
 
 #### 2. Shell and Prompt Selection
 ```text
@@ -77,9 +77,19 @@ The installer walks you through the following steps:
   2) Oh My Zsh + Powerlevel10k (classic environment with OMZ plugins)
 ```
 
-#### 3. Extra Tools Selector (interactive checkboxes)
+#### 3. Terminal Multiplexer Selection
 ```text
->> STEP 3: Extra tools and AI agents
+>> STEP 3: Terminal multiplexer selection
+  1) herdr (Recommended — agent-native, persistent server, workspaces/tabs)
+  2) tmux (classic sessions/windows with resurrect + continuum)
+```
+* Only the chosen multiplexer is installed and deployed. Choosing **herdr** skips tmux and its plugins; choosing **tmux** skips herdr.
+* The choice is saved in `~/.dotfiles_multiplexer`, which the shell, `dot-sync` and Sway read to stay consistent.
+* You can preselect it with `./install.sh --herdr` or `./install.sh --tmux`, including combined with `--desktop` / `--server`.
+
+#### 4. Extra Tools Selector (interactive checkboxes)
+```text
+>> STEP 4: Extra tools and AI agents
 Toggle a tool by typing its number [1-7]:
 
   [1] [X] Node.js LTS (JavaScript runtime via NVM)
@@ -97,7 +107,7 @@ Toggle a tool by typing its number [1-7]:
 * Type the corresponding number to toggle any tool between `[X]` and `[ ]`.
 * Press **`C`** (or simply **`Enter`**) to start the unattended installation.
 
-#### 4. Optional Boot Theme (opt-in)
+#### 5. Optional Boot Theme (opt-in)
 
 After the desktop install, the installer asks whether to apply the boot theme. It is optional and can also be run later:
 
@@ -167,20 +177,54 @@ The [`bin/dot-sync`](bin/dot-sync) command (also available through the `dots` al
 
 ---
 
+## 🧭 Terminal Multiplexer: herdr or tmux
+
+Both options are supported, but the installer treats them as **mutually exclusive**: only the selected binary, config and plugins are installed.
+
+| | **herdr** (recommended) | **tmux** |
+| --- | --- | --- |
+| Model | Persistent server + workspaces, tabs and panes | Sessions, windows and panes |
+| Prefix | `Ctrl+Space` | `Ctrl+Space` |
+| Persistence | Built in (`session list/attach/stop`) | resurrect + continuum |
+| Agent-friendly | Yes, designed for AI-agent workflows | Via panes and plugins |
+| Config in repo | `herdr/config.toml` | `tmux/tmux.conf` |
+
+The selection is stored in `~/.dotfiles_multiplexer` and consumed by `.zshrc`, `dot-sync` and the Sway dispatcher `bin/sessionizer`. Sway binds `$mod+Shift+Return` to `sessionizer`, which launches herdr or `tmux-sessionizer` accordingly.
+
+Useful herdr commands:
+
+```bash
+herdr                      # launch or attach the default session
+herdr session list         # list sessions
+herdr session attach work  # attach to a named session
+herdr update               # update the binary
+```
+
+To switch multiplexer later, rerun `./install.sh` and choose the other option. Previous configs are backed up in `~/.dotfiles_backup/`.
+
+> [!NOTE]
+> The committed herdr config includes optional **Annotate** plugin bindings (`prefix+a`, `prefix+m`, `prefix+d`, `prefix+Shift+o`). Install the plugin with `herdr plugin install plannotator/herdr-annotate`; without it those bindings are simply inactive. See [`herdr/README.md`](herdr/README.md).
+
+---
+
 ## 📁 Repository Layout
 
 ```text
 dotfiles/
 ├── bin/                          # Helper commands in your $PATH
 │   ├── dot-sync                  # Bidirectional synchronizer with automatic backups
+│   ├── sessionizer               # Launches the selected multiplexer (herdr or tmux)
 │   └── tmux-sessionizer          # fzf project/session picker for Tmux
 ├── git/                          # Global Git configuration
 │   ├── config                    # .gitconfig with aliases, delta and rebase
 │   └── ignore                    # Global .gitignore (.DS_Store, *.local, etc.)
+├── herdr/                        # Herdr configuration (selected multiplexer)
+│   ├── README.md                 # Setup, keybindings and Annotate plugin notes
+│   └── config.toml               # Gruvbox theme, Ctrl+Space prefix, workspaces/tabs
 ├── install/                      # Modular, idempotent installer scripts (Debian 13)
 │   ├── 00-helpers.sh             # Logging, colors and Debian 13 checks
 │   ├── 01-base-packages.sh       # Essential packages (git, curl, fzf, ripgrep, direnv, build-essential)
-│   ├── 02-cli-tools.sh           # Neovim (bob/tarball), zoxide, eza, bat, lazygit, tmux plugins
+│   ├── 02-cli-tools.sh           # Neovim (bob/tarball), zoxide, eza, bat, lazygit, herdr/tmux
 │   ├── 03-shell.sh               # Native Zsh, Starship and plugins (supports --omz)
 │   ├── 04-desktop-packages.sh    # Sway, Wayland, PipeWire, Kanshi, bluetuith, portals
 │   ├── 05-noctalia.sh            # Noctalia v5 and Noctalia Greeter (greetd display manager)
@@ -209,11 +253,10 @@ dotfiles/
 ├── sway/                         # Sway tiling window manager (modular config.d/)
 │   ├── config                    # Main file that includes config.d/
 │   └── config.d/                 # 00-variables, 01-outputs, 02-input, 03-theme, 04-bindings, 05-floating, 06-autostart
-├── tmux/                         # Tmux (resurrect/continuum persistence and sessionizer)
+├── tmux/                         # Tmux (used only when selected as multiplexer)
 │   ├── README.md                 # Quick start
 │   ├── GUIDE.md                  # Extensive tmux guide
-│   ├── scripts/tmux-sessionizer  # fzf project/session picker
-│   └── tmux.conf
+│   └── tmux.conf                 # Prefix, copy-mode, resurrect/continuum
 ├── agents.md                     # AI agent integration guide (OpenCode and Freebuff)
 ├── .gitignore                    # Git exclusions (.deb binaries, backups, .freebuff)
 ├── .zprofile                     # Login environment (runs sway only on tty1 and if present)
@@ -228,7 +271,7 @@ dotfiles/
 | Keybind | Action |
 | --- | --- |
 | `$mod+Return` | Open terminal (**Kitty**) |
-| `$mod+Shift+Return` | Open **tmux-sessionizer** (fzf project picker) |
+| `$mod+Shift+Return` | Open the selected multiplexer (**herdr** or **tmux-sessionizer**) |
 | `$mod+Shift+b` | Open browser (**Zen Browser**) |
 | `$mod+d` | Open the application launcher (Noctalia) |
 | `$mod+i` | Open the Control Center (Noctalia) |
@@ -334,7 +377,8 @@ Or directly from the installer:
 > **What does `uninstall.sh` do?**
 > - Stops and disables `greetd`, `noctalia-greeter` and PipeWire audio services.
 > - Purges installed packages (`sway`, `noctalia`, `kitty`, etc.) and removes the Noctalia APT repositories.
-> - Removes downloaded applications and binaries (`zen-browser`, `starship`, IosevkaTerm/Iosevka fonts, etc.).
+> - Removes downloaded applications and binaries (`zen-browser`, `starship`, `herdr`, IosevkaTerm/Iosevka fonts, etc.).
+> - Stops the herdr server and removes `~/.config/herdr` plus `~/.dotfiles_multiplexer`.
 > - Cleans `~/.config` configurations and restores the previous `~/.dotfiles_backup/` backup when `--restore-backup` is passed.
 > - Reverts the optional GRUB theme and Plymouth splash and restores the saved `/etc/default/grub`.
 > - Restores the original `ifupdown` backend and re-enables `networking.service` when the installer had switched to NetworkManager.

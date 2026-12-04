@@ -174,12 +174,41 @@ alias glog='git log --oneline --decorate --graph'
 # --- DOTFILES SYNCHRONIZER ----------------------------------------------------
 alias dots='dot-sync'
 
-# --- TMUX (see tmux/README.md) ------------------------------------------------
-alias ta='tmux attach -t'        # ta <session>: attach
-alias tn='tmux new -As'          # tn <session>: create or attach
-alias tls='tmux ls'              # list sessions
-alias tk='tmux kill-session -t'  # tk <session>: kill session
-ts() { tmux-sessionizer; }       # ts: fzf project/session picker
+# --- TERMINAL MULTIPLEXER (herdr or tmux, see herdr/README.md) ----------------
+# The installer stores the choice in ~/.dotfiles_multiplexer. Only the selected
+# multiplexer is installed and configured.
+DOTFILES_MUX="${DOTFILES_MULTIPLEXER:-}"
+if [[ -z "$DOTFILES_MUX" && -f "$HOME/.dotfiles_multiplexer" ]]; then
+  DOTFILES_MUX="$(< "$HOME/.dotfiles_multiplexer")"
+fi
+if [[ -z "$DOTFILES_MUX" ]]; then
+  if (( $+commands[herdr] )); then
+    DOTFILES_MUX="herdr"
+  else
+    DOTFILES_MUX="tmux"
+  fi
+fi
+
+case "$DOTFILES_MUX" in
+  herdr)
+    alias h='herdr'                 # h: launch or attach the default session
+    alias hls='herdr session list'  # list sessions
+    alias ha='herdr session attach' # ha <session>: attach
+    alias hstop='herdr session stop' # hstop <session>: stop
+    ts() { herdr; }                 # ts: open herdr
+    if (( $+commands[herdr] )); then
+      eval "$(herdr completion zsh)"
+    fi
+    ;;
+  *)
+    alias ta='tmux attach -t'        # ta <session>: attach
+    alias tn='tmux new -As'          # tn <session>: create or attach
+    alias tls='tmux ls'              # list sessions
+    alias tk='tmux kill-session -t'  # tk <session>: kill session
+    ts() { tmux-sessionizer; }       # ts: fzf project/session picker
+    ;;
+esac
+unset DOTFILES_MUX
 
 # Open the notes vault with Neovim
 notes() {

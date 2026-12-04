@@ -42,6 +42,28 @@ detect_profile() {
 
 PROFILE="${2:-$(detect_profile)}"
 
+# Multiplexer detection: environment, saved choice, installed binary, tmux.
+detect_mux() {
+  if [[ -n "${DOTFILES_MULTIPLEXER:-}" ]]; then
+    echo "$DOTFILES_MULTIPLEXER"
+  elif [[ -f "$HOME/.dotfiles_multiplexer" ]]; then
+    cat "$HOME/.dotfiles_multiplexer"
+  elif command -v herdr >/dev/null 2>&1; then
+    echo "herdr"
+  else
+    echo "tmux"
+  fi
+}
+
+MUX="$(detect_mux)"
+case "$MUX" in
+  herdr|tmux) ;;
+  *)
+    log_warn "Unknown multiplexer '$MUX'; falling back to tmux."
+    MUX="tmux"
+    ;;
+esac
+
 # Configuration lists per profile
 # Format: "repo_path:system_path"
 get_items() {
@@ -52,13 +74,24 @@ get_items() {
     ".zprofile:$HOME/.zprofile"
     "git/config:$HOME/.config/git/config"
     "git/ignore:$HOME/.config/git/ignore"
-    "tmux/tmux.conf:$HOME/.config/tmux/tmux.conf"
-    "bin/tmux-sessionizer:$HOME/.local/bin/tmux-sessionizer"
+    "bin/sessionizer:$HOME/.local/bin/sessionizer"
     "bin/dot-sync:$HOME/.local/bin/dot-sync"
     "nvim:$HOME/.config/nvim"
     "starship/starship.toml:$HOME/.config/starship.toml"
     "environment.d/10-path.conf:$HOME/.config/environment.d/10-path.conf"
   )
+
+  # Only the selected multiplexer is deployed.
+  if [[ "$MUX" == "herdr" ]]; then
+    items+=(
+      "herdr/config.toml:$HOME/.config/herdr/config.toml"
+    )
+  else
+    items+=(
+      "tmux/tmux.conf:$HOME/.config/tmux/tmux.conf"
+      "bin/tmux-sessionizer:$HOME/.local/bin/tmux-sessionizer"
+    )
+  fi
 
   if [[ "$prof" == "desktop" ]]; then
     items+=(
@@ -89,7 +122,7 @@ backup_target() {
 }
 
 cmd_deploy() {
-  log_info "Deploying dotfiles (profile: $PROFILE)..."
+  log_info "Deploying dotfiles (profile: $PROFILE, multiplexer: $MUX)..."
   local timestamp
   timestamp="$(date +'%Y%m%d_%H%M%S')"
   local current_backup="$BACKUP_ROOT/$timestamp"
@@ -132,8 +165,9 @@ cmd_deploy() {
     log_ok "Copied: $repo_rel -> $sys_target"
   done < <(get_items "$PROFILE")
 
-  # Save the selected profile
+  # Save the selected profile and multiplexer
   echo "$PROFILE" > "$HOME/.dotfiles_profile"
+  echo "$MUX" > "$HOME/.dotfiles_multiplexer"
 
   if [[ -d "$current_backup" ]]; then
     log_info "Backup saved to: $current_backup"
@@ -252,6 +286,7 @@ case "${1:-status}" in
     echo "  status            Show sync status (in sync/modified)"
     echo ""
     echo "Available profiles: 'desktop' (Sway + Wayland + Terminal) or 'server' (CLI only)"
+    echo "Multiplexer: set DOTFILES_MULTIPLEXER=herdr|tmux or run ./install.sh to choose."
     ;;
   *)
     log_err "Unknown command: $1. Use 'dot-sync help'."

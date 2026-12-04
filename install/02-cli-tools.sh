@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# install/02-cli-tools.sh — Modern CLI tooling (Neovim, Tmux plugins, zoxide…)
+# install/02-cli-tools.sh — Modern CLI tooling (Neovim, multiplexer, zoxide…)
 # ==============================================================================
 set -euo pipefail
 
@@ -8,7 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/00-helpers.sh"
 
-log_step "Installing modern CLI tools (Neovim, Tmux plugins, zoxide, eza, bat)"
+log_step "Installing modern CLI tools (Neovim, multiplexer, zoxide, eza, bat)"
 
 require_debian_13
 mkdir -p "$HOME/.local/bin"
@@ -93,16 +93,29 @@ else
   log_ok "lazygit is already installed."
 fi
 
-# 6. Tmux plugins (resurrect and continuum)
-log_info "Setting up Tmux persistence plugins..."
-mkdir -p "$HOME/.config/tmux/plugins"
-if [[ ! -d "$HOME/.config/tmux/plugins/tmux-resurrect" ]]; then
-  git clone --depth 1 https://github.com/tmux-plugins/tmux-resurrect "$HOME/.config/tmux/plugins/tmux-resurrect"
-  log_ok "Cloned tmux-resurrect"
-fi
-if [[ ! -d "$HOME/.config/tmux/plugins/tmux-continuum" ]]; then
-  git clone --depth 1 https://github.com/tmux-plugins/tmux-continuum "$HOME/.config/tmux/plugins/tmux-continuum"
-  log_ok "Cloned tmux-continuum"
+# 6. Terminal multiplexer (herdr or tmux, never both)
+if [[ "${DOTFILES_MULTIPLEXER:-tmux}" == "herdr" ]]; then
+  log_info "Setting up herdr..."
+  if ! has_cmd herdr; then
+    curl -fsSL https://herdr.dev/install.sh | sh
+  fi
+  if has_cmd herdr; then
+    log_ok "herdr is available: $(herdr --version 2>/dev/null || echo 'installed')"
+  else
+    log_err "herdr installation failed. Install it manually: curl -fsSL https://herdr.dev/install.sh | sh"
+    exit 1
+  fi
+else
+  log_info "Setting up Tmux persistence plugins..."
+  mkdir -p "$HOME/.config/tmux/plugins"
+  if [[ ! -d "$HOME/.config/tmux/plugins/tmux-resurrect" ]]; then
+    git clone --depth 1 https://github.com/tmux-plugins/tmux-resurrect "$HOME/.config/tmux/plugins/tmux-resurrect"
+    log_ok "Cloned tmux-resurrect"
+  fi
+  if [[ ! -d "$HOME/.config/tmux/plugins/tmux-continuum" ]]; then
+    git clone --depth 1 https://github.com/tmux-plugins/tmux-continuum "$HOME/.config/tmux/plugins/tmux-continuum"
+    log_ok "Cloned tmux-continuum"
+  fi
 fi
 
 # 7. git-delta (syntax highlighter for git diff, log and blame)

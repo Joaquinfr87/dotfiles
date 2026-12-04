@@ -5,10 +5,11 @@
 # Interactive flow:
 #   1. Environment: full desktop or SSH server
 #   2. Prompt / shell: Starship (recommended) or Oh My Zsh + p10k
-#   3. Interactive CLI menu with [X]/[ ] checkboxes for extra tools:
+#   3. Terminal multiplexer: herdr (recommended) or tmux (mutually exclusive)
+#   4. Interactive CLI menu with [X]/[ ] checkboxes for extra tools:
 #      (Node.js, pnpm, Docker, OpenCode, Freebuff, Codex, AGY...)
-#   4. Optional (opt-in): Gruvbox GRUB theme + Plymouth boot splash
-#   5. Desktop only: switch the network backend to NetworkManager for Noctalia
+#   5. Optional (opt-in): Gruvbox GRUB theme + Plymouth boot splash
+#   6. Desktop only: switch the network backend to NetworkManager for Noctalia
 # ==============================================================================
 set -euo pipefail
 
@@ -20,6 +21,50 @@ chmod +x "$INSTALL_DIR"/*.sh "$DOTFILES_DIR"/bin/* 2>/dev/null || true
 
 # shellcheck disable=SC1091
 source "$INSTALL_DIR/00-helpers.sh"
+
+# Multiplexer choice: environment, flag, or selected in the wizard.
+# Empty means "ask during the guided install"; the saved choice becomes the default.
+MUX_CHOICE="${DOTFILES_MULTIPLEXER:-}"
+case "$MUX_CHOICE" in
+  herdr|tmux) ;;
+  *)
+    if [[ -n "$MUX_CHOICE" ]]; then
+      log_warn "Ignoring invalid DOTFILES_MULTIPLEXER='$MUX_CHOICE' (expected herdr or tmux)."
+    fi
+    MUX_CHOICE=""
+    ;;
+esac
+
+SAVED_MUX=""
+if [[ -f "$HOME/.dotfiles_multiplexer" ]]; then
+  SAVED_MUX="$(cat "$HOME/.dotfiles_multiplexer" 2>/dev/null || true)"
+fi
+case "$SAVED_MUX" in
+  herdr|tmux) ;;
+  *) SAVED_MUX="" ;;
+esac
+
+# Allow --herdr/--tmux anywhere on the command line; the rest is parsed as before.
+INSTALL_ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --herdr)
+      MUX_CHOICE="herdr"
+      ;;
+    --tmux)
+      MUX_CHOICE="tmux"
+      ;;
+    *)
+      INSTALL_ARGS+=("$arg")
+      ;;
+  esac
+done
+set -- "${INSTALL_ARGS[@]}"
+
+# Export a flag/environment choice so --sync also deploys the right multiplexer.
+if [[ -n "$MUX_CHOICE" ]]; then
+  export DOTFILES_MULTIPLEXER="$MUX_CHOICE"
+fi
 
 # ==============================================================================
 # EXTENSIBLE EXTRA TOOLS REGISTRY
@@ -95,7 +140,48 @@ prompt_shell_choice() {
 }
 
 # ==============================================================================
-# STEP 3: Interactive CLI menu with [X]/[ ] checkboxes
+# STEP 3: Terminal multiplexer selection
+# ==============================================================================
+prompt_multiplexer_choice() {
+  if [[ "$MUX_CHOICE" == "herdr" || "$MUX_CHOICE" == "tmux" ]]; then
+    log_ok "Multiplexer preselected: $MUX_CHOICE"
+    return
+  fi
+
+  echo -e "\n${CYAN}====================================================================${NC}"
+  echo -e "${BOLD}${CYAN}>> STEP 3: Terminal multiplexer selection${NC}"
+  echo -e "${CYAN}====================================================================${NC}"
+  echo "Choose your terminal multiplexer (only one will be installed):"
+  echo -e "  1) ${BOLD}herdr${NC} (Recommended — agent-native, persistent server, workspaces/tabs)"
+  echo -e "  2) ${BOLD}tmux${NC} (classic sessions/windows with resurrect + continuum)"
+  if [[ -n "$SAVED_MUX" ]]; then
+    echo -e "  Saved choice: ${BOLD}$SAVED_MUX${NC}"
+  fi
+  echo ""
+  local choice default_choice=1
+  [[ "$SAVED_MUX" == "tmux" ]] && default_choice=2
+  while true; do
+    read -r -p "Option [1-2, default $default_choice]: " choice
+    case "${choice:-$default_choice}" in
+      1)
+        MUX_CHOICE="herdr"
+        log_ok "Selected: herdr"
+        break
+        ;;
+      2)
+        MUX_CHOICE="tmux"
+        log_ok "Selected: tmux"
+        break
+        ;;
+      *)
+        log_err "Invalid option. Enter 1 or 2."
+        ;;
+    esac
+  done
+}
+
+# ==============================================================================
+# STEP 4: Interactive CLI menu with [X]/[ ] checkboxes
 # ==============================================================================
 prompt_extras_selection() {
   local tool_ids=()
@@ -112,7 +198,7 @@ prompt_extras_selection() {
 
   while true; do
     echo -e "\n${CYAN}====================================================================${NC}"
-    echo -e "${BOLD}${CYAN}>> STEP 3: Extra tools and AI agents${NC}"
+    echo -e "${BOLD}${CYAN}>> STEP 4: Extra tools and AI agents${NC}"
     echo -e "${CYAN}====================================================================${NC}"
     echo -e "Toggle a tool by typing its number [1-${#tool_ids[@]}]:\n"
 
@@ -185,12 +271,18 @@ prompt_extras_selection() {
 execute_installation() {
   local profile=$1
   local shell_mode=$2
-  shift 2
+  local mux=$3
+  shift 3
   local tools=("$@")
   local network_status="NetworkManager"
   local network_rc=0
 
-  log_step "Starting the system installation (profile: $profile)"
+  # Persist and export the choice so every child script, dot-sync and the shell
+  # agree on the same multiplexer.
+  export DOTFILES_MULTIPLEXER="$mux"
+  echo "$mux" > "$HOME/.dotfiles_multiplexer"
+
+  log_step "Starting the system installation (profile: $profile, multiplexer: $mux)"
 
   # 1. Base packages and CLI utilities
   "$INSTALL_DIR/01-base-packages.sh"
@@ -238,6 +330,7 @@ execute_installation() {
   echo -e "Summary:"
   echo -e "  - Profile      : ${BOLD}$profile${NC}"
   echo -e "  - Shell        : ${BOLD}$shell_mode${NC}"
+  echo -e "  - Multiplexer  : ${BOLD}$mux${NC}"
   if [[ "$profile" == "desktop" ]]; then
     echo -e "  - Network      : ${BOLD}$network_status${NC} (Noctalia integration)"
   fi
@@ -266,14 +359,16 @@ show_main_menu() {
     case "$MAIN_OPT" in
       1)
         prompt_shell_choice
+        prompt_multiplexer_choice
         prompt_extras_selection
-        execute_installation "desktop" "$SHELL_CHOICE" "${SELECTED_TOOLS[@]}"
+        execute_installation "desktop" "$SHELL_CHOICE" "$MUX_CHOICE" "${SELECTED_TOOLS[@]}"
         break
         ;;
       2)
         prompt_shell_choice
+        prompt_multiplexer_choice
         prompt_extras_selection
-        execute_installation "server" "$SHELL_CHOICE" "${SELECTED_TOOLS[@]}"
+        execute_installation "server" "$SHELL_CHOICE" "$MUX_CHOICE" "${SELECTED_TOOLS[@]}"
         break
         ;;
       3)
@@ -314,15 +409,17 @@ case "$ACTION" in
     require_debian_13
     show_banner
     prompt_shell_choice
+    prompt_multiplexer_choice
     prompt_extras_selection
-    execute_installation "desktop" "$SHELL_CHOICE" "${SELECTED_TOOLS[@]}"
+    execute_installation "desktop" "$SHELL_CHOICE" "$MUX_CHOICE" "${SELECTED_TOOLS[@]}"
     ;;
   --server|--cli|-s)
     require_debian_13
     show_banner
     prompt_shell_choice
+    prompt_multiplexer_choice
     prompt_extras_selection
-    execute_installation "server" "$SHELL_CHOICE" "${SELECTED_TOOLS[@]}"
+    execute_installation "server" "$SHELL_CHOICE" "$MUX_CHOICE" "${SELECTED_TOOLS[@]}"
     ;;
   --sync)
     show_banner
@@ -357,7 +454,9 @@ case "$ACTION" in
     echo ""
     echo "Direct CLI options:"
     echo "  --desktop, -d   Install the full desktop environment (Sway, Noctalia, Greeter)"
-    echo "  --server,  -s   Install the server environment for SSH (Zsh, Tmux, Neovim)"
+    echo "  --server,  -s   Install the server environment for SSH (Zsh, Neovim, multiplexer)"
+    echo "  --herdr         Preselect herdr as the terminal multiplexer"
+    echo "  --tmux          Preselect tmux as the terminal multiplexer"
     echo "  --sync          Copy configurations with backup without reinstalling packages"
     echo "  --extras        Open the extra tools selection menu directly"
     echo "  --grub          Install the optional Gruvbox GRUB theme and Plymouth splash"
@@ -366,6 +465,7 @@ case "$ACTION" in
     echo "  --help,    -h   Show this help"
     echo ""
     echo "If run without options, the guided 100% CLI wizard starts."
+    echo "Example: ./install.sh --desktop --herdr   |   ./install.sh --server --tmux"
     echo ""
     echo "Supported platform: Debian 13 (trixie) only."
     exit 0

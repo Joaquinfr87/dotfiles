@@ -11,8 +11,8 @@ set $right l
 set $term kitty
 set $web-browser zen
 
-# tmux sessionizer (see tmux/README.md)
-set $sessionizer tmux-sessionizer
+# Terminal multiplexer dispatcher (herdr or tmux, see herdr/README.md)
+set $sessionizer sessionizer
 
 # Font (window titles and Sway UI)
 set $font pango:IosevkaTerm Nerd Font, Noto Color Emoji 10

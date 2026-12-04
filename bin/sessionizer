@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# sessionizer — launch the user's selected terminal multiplexer
+# ==============================================================================
+# The multiplexer is chosen during ./install.sh (herdr or tmux) and stored in
+# ~/.dotfiles_multiplexer. Sway uses this dispatcher so its config does not need
+# to branch: $mod+Shift+Return runs `sessionizer`, and autostart runs
+# `sessionizer --daemon`.
+# ==============================================================================
+set -euo pipefail
+
+detect_mux() {
+  if [[ -n "${DOTFILES_MULTIPLEXER:-}" ]]; then
+    echo "$DOTFILES_MULTIPLEXER"
+  elif [[ -f "$HOME/.dotfiles_multiplexer" ]]; then
+    cat "$HOME/.dotfiles_multiplexer"
+  elif command -v herdr >/dev/null 2>&1; then
+    echo "herdr"
+  else
+    echo "tmux"
+  fi
+}
+
+MUX="$(detect_mux)"
+DAEMON=false
+if [[ "${1:-}" == "--daemon" ]]; then
+  DAEMON=true
+  shift
+fi
+
+case "$MUX" in
+  herdr)
+    if [[ "$DAEMON" == "true" ]]; then
+      # herdr starts its server on demand with the first client.
+      exit 0
+    fi
+    if ! command -v herdr >/dev/null 2>&1; then
+      echo "sessionizer: herdr is selected but not installed (run ./install.sh --herdr)" >&2
+      exit 1
+    fi
+    exec herdr "$@"
+    ;;
+  tmux)
+    if [[ "$DAEMON" == "true" ]]; then
+      # Pre-create the main session in the background, like the old sway line.
+      tmux new-session -d -s main 2>/dev/null || true
+      exit 0
+    fi
+    if ! command -v tmux >/dev/null 2>&1; then
+      echo "sessionizer: tmux is selected but not installed (run ./install.sh --tmux)" >&2
+      exit 1
+    fi
+    if command -v tmux-sessionizer >/dev/null 2>&1; then
+      exec tmux-sessionizer "$@"
+    fi
+    exec tmux new -As main
+    ;;
+  *)
+    echo "sessionizer: unknown multiplexer '$MUX' (expected herdr or tmux)" >&2
+    exit 1
+    ;;
+esac

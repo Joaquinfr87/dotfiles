@@ -17,6 +17,7 @@ pkg_install \
   sway \
   xwayland \
   kanshi \
+  python3-gi \
   wl-clipboard \
   pavucontrol \
   gnome-keyring \

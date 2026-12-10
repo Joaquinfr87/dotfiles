@@ -1,21 +1,12 @@
 # ==============================================================================
 # 06 - Autostart
 # ==============================================================================
-# --- Session environment (goes first: Noctalia, kanshi and portals inherit it) ---
+# --- Session environment (goes first: Noctalia and portals inherit it) ---
 # Note: /etc/sway/config.d/50-systemd-user.conf repeats this at the end of the include;
 # here it runs earlier so D-Bus services started at login already have it.
 # DISPLAY only exists when Xwayland is installed; if missing, it is ignored without error.
 exec systemctl --user import-environment PATH DISPLAY WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP
 exec command -v dbus-update-activation-environment >/dev/null 2>&1 && dbus-update-activation-environment --systemd PATH DISPLAY WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP=sway
-
-# Kanshi — automatic display management
-exec kanshi
-
-# Clamshell mode — when the lid is closed and an external display is active,
-# disable the internal panel and keep the session on the external output.
-# logind keeps the system running because HandleLidSwitchDocked defaults to
-# "ignore". See scripts/sway-lid.
-exec_always sh -c 'mkdir -p "$HOME/.local/state" && exec "$HOME/.config/sway/scripts/sway-lid" >>"$HOME/.local/state/sway-lid.log" 2>&1'
 
 # Noctalia shell (bar, launcher, notifications, wallpaper, lock screen, OSD...)
 # Requires org.bluez to exist on the system bus. If bluetoothd is not active,

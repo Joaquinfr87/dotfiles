@@ -212,6 +212,7 @@ To switch multiplexer later, rerun `./install.sh` and choose the other option. P
 ```text
 dotfiles/
 ├── bin/                          # Helper commands in your $PATH
+│   ├── displays                  # Sway output manager (external/laptop/extend via fzf)
 │   ├── dot-sync                  # Bidirectional synchronizer with automatic backups
 │   ├── sessionizer               # Launches the selected multiplexer (herdr or tmux)
 │   └── tmux-sessionizer          # fzf project/session picker for Tmux
@@ -236,8 +237,6 @@ dotfiles/
 ├── grub/                         # Opt-in boot theme (static GRUB + animated Plymouth)
 │   ├── themes/gruvbox/           # GRUB theme: wallpaper3 background and theme.txt
 │   └── plymouth/                 # Plymouth theme definition (reuses plymouth-themes spinner)
-├── kanshi/                       # Automatic multi-resolution profiles (laptop 768p, desktop 1080p, dual)
-│   └── config
 ├── kitty/                        # Kitty terminal (Gruvbox Dark theme and CSI-u keys)
 │   ├── current-theme.conf
 │   └── kitty.conf

@@ -76,6 +76,7 @@ get_items() {
     "git/ignore:$HOME/.config/git/ignore"
     "bin/sessionizer:$HOME/.local/bin/sessionizer"
     "bin/dot-sync:$HOME/.local/bin/dot-sync"
+    "bin/displays:$HOME/.local/bin/displays"
     "nvim:$HOME/.config/nvim"
     "starship/starship.toml:$HOME/.config/starship.toml"
     "environment.d/10-path.conf:$HOME/.config/environment.d/10-path.conf"
@@ -99,7 +100,6 @@ get_items() {
       "noctalia/config.toml:$HOME/.config/noctalia/config.toml"
       "noctalia/settings.toml:$HOME/.local/state/noctalia/settings.toml"
       "noctalia/settings.toml:$HOME/.config/noctalia/settings.toml"
-      "kanshi:$HOME/.config/kanshi"
       "kitty:$HOME/.config/kitty"
       "Pictures:$HOME/Pictures"
     )

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# ai-popup — Small floating Kitty AI prompt for Sway
+# ==============================================================================
+# Bound to $mod+Shift+i. If the popup is already open, focuses it instead of
+# opening another one (Esc inside closes it).
+# ==============================================================================
+set -euo pipefail
+
+if ! command -v swaymsg >/dev/null 2>&1; then
+  echo "ai-popup: this launcher requires Sway." >&2
+  exit 1
+fi
+
+if ! command -v kitty >/dev/null 2>&1; then
+  echo "ai-popup: kitty is not installed." >&2
+  exit 1
+fi
+
+AI_ASK_BIN="$HOME/.local/bin/ai-ask"
+if [[ ! -x "$AI_ASK_BIN" ]]; then
+  AI_ASK_BIN="$(command -v ai-ask || true)"
+fi
+if [[ -z "$AI_ASK_BIN" || ! -x "$AI_ASK_BIN" ]]; then
+  echo "ai-popup: ai-ask is not installed." >&2
+  exit 1
+fi
+
+# Focus an existing popup instead of spawning duplicates.
+if swaymsg -t get_tree 2>/dev/null | grep -Eq '"app_id"[[:space:]]*:[[:space:]]*"ai-popup"'; then
+  swaymsg '[app_id="ai-popup"] focus' >/dev/null
+  exit 0
+fi
+
+exec kitty \
+  --class ai-popup \
+  --title "Quick AI" \
+  --directory "$HOME" \
+  -o font_size=13 \
+  -o background_opacity=0.96 \
+  -o remember_window_size=no \
+  -o confirm_os_window_close=0 \
+  -e "$AI_ASK_BIN"

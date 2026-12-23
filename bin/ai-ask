@@ -1,0 +1,629 @@
+#!/usr/bin/env python3
+"""
+ai-ask — Lightweight streaming quick-question client.
+
+Providers: Groq (primary) and Gemini (fallback).
+Keys are read from ~/.config/dotfiles/secrets.env (or the environment).
+
+Usage:
+  ai-ask "what is sha"         # one-shot query to stdout
+  ai-ask                       # interactive mode (popup / terminal)
+  echo "hello" | ai-ask        # question from stdin
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import select
+import sys
+import termios
+import time
+import tty
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+SYSTEM_PROMPT = """You are an instant assistant. Always answer in the same language as the user's question.
+
+Language rule (highest priority):
+- If the user writes in English, answer entirely in English.
+- If the user writes in Spanish, answer entirely in Spanish.
+- Never default to Spanish. Never answer in a different language unless the user explicitly asks for a translation.
+
+Keep answers direct and brief (3-5 lines max). No greetings or preamble.
+- Translations: if the input is a single word or short phrase with no explicit instruction, translate it to the other language (Spanish↔English) and output only the translation. Add a very brief nuance only if ambiguous.
+- Concepts: clear definition in 1-3 sentences.
+- Linux/commands: exact command plus a brief note if risky.
+- If unsure, say so."""
+
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+# Gruvbox Material Dark (aproximado)
+RESET = "\x1b[0m"
+DIM = "\x1b[2m"
+BOLD = "\x1b[1m"
+ACCENT = "\x1b[38;2;250;189;47m"
+GREEN = "\x1b[38;2;184;187;38m"
+RED = "\x1b[38;2;251;73;52m"
+GRAY = "\x1b[38;2;146;131;116m"
+
+
+class PopupExit(Exception):
+    """El usuario pulsó Esc, Ctrl+C o Ctrl+D."""
+
+
+class ProviderError(Exception):
+    """Fallo de un proveedor antes o durante el streaming."""
+
+
+def load_secrets() -> None:
+    """Carga secrets.env sin sobrescribir variables ya presentes en el entorno."""
+    path = Path(os.environ.get("AI_ASK_SECRETS_FILE", Path.home() / ".config/dotfiles/secrets.env"))
+    if not path.is_file():
+        return
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            continue
+        if key in os.environ:
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            quote = value[0]
+            value = value[1:-1]
+            if quote == '"':
+                value = value.replace('\\"', '"').replace("\\\\", "\\")
+        os.environ[key] = value
+
+
+def env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except ValueError:
+        value = default
+    return max(minimum, min(maximum, value))
+
+
+def max_tokens() -> int:
+    return env_int("AI_ASK_MAX_TOKENS", 350, 32, 2048)
+
+
+def timeout_seconds() -> float:
+    try:
+        return max(5.0, float(os.environ.get("AI_ASK_TIMEOUT", "25")))
+    except ValueError:
+        return 25.0
+
+
+def configured_providers() -> list[str]:
+    order = os.environ.get("AI_ASK_PROVIDERS", "groq,gemini")
+    providers: list[str] = []
+    for raw_name in order.split(","):
+        name = raw_name.strip().lower()
+        if name == "groq" and os.environ.get("GROQ_API_KEY"):
+            providers.append("groq")
+        elif name == "gemini" and os.environ.get("GEMINI_API_KEY"):
+            providers.append("gemini")
+    return providers
+
+
+def summarize_http_error(exc: urllib.error.HTTPError) -> str:
+    detail = ""
+    try:
+        body = exc.read().decode("utf-8", "replace")
+        data = json.loads(body)
+        error = data.get("error")
+        if isinstance(error, dict):
+            detail = str(error.get("message") or error.get("status") or "")
+        elif isinstance(error, str):
+            detail = error
+        elif isinstance(data.get("message"), str):
+            detail = data["message"]
+    except Exception:
+        detail = ""
+    detail = re.sub(r"\s+", " ", detail).strip()
+    if len(detail) > 180:
+        detail = detail[:177] + "..."
+    base = f"HTTP {exc.code}"
+    return f"{base}: {detail}" if detail else base
+
+
+def stream_groq(question: str, on_text) -> None:
+    api_key = os.environ.get("GROQ_API_KEY", "")
+    model = os.environ.get("AI_ASK_GROQ_MODEL", DEFAULT_GROQ_MODEL)
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": question},
+        ],
+        "temperature": 0.2,
+        "max_tokens": max_tokens(),
+        "stream": True,
+    }
+    if model.startswith("openai/gpt-oss-"):
+        payload["reasoning_effort"] = os.environ.get("AI_ASK_REASONING_EFFORT", "low")
+
+    request = urllib.request.Request(
+        "https://api.groq.com/openai/v1/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "User-Agent": "curl/8.5.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout_seconds()) as response:
+            for raw_line in response:
+                line = raw_line.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    event = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(event.get("error"), dict):
+                    raise ProviderError(event["error"].get("message") or "provider error")
+                choices = event.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                # Se ignora reasoning_content: solo se muestra la respuesta final.
+                text = delta.get("content") or ""
+                if text:
+                    on_text(text)
+    except urllib.error.HTTPError as exc:
+        raise ProviderError(summarize_http_error(exc)) from exc
+    except urllib.error.URLError as exc:
+        raise ProviderError(f"connection error: {exc.reason}") from exc
+    except TimeoutError as exc:
+        raise ProviderError("request timed out") from exc
+
+
+def stream_gemini(question: str, on_text) -> None:
+    api_key = os.environ.get("GEMINI_API_KEY", "")
+    model = os.environ.get("AI_ASK_GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{urllib.parse.quote(model, safe='')}:streamGenerateContent?alt=sse"
+    )
+    payload = {
+        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": [{"role": "user", "parts": [{"text": question}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "maxOutputTokens": max_tokens(),
+        },
+    }
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "x-goog-api-key": api_key,
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "User-Agent": "curl/8.5.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout_seconds()) as response:
+            for raw_line in response:
+                line = raw_line.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    event = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(event.get("error"), dict):
+                    raise ProviderError(event["error"].get("message") or "provider error")
+                feedback = event.get("promptFeedback") or {}
+                if feedback.get("blockReason"):
+                    raise ProviderError(f"prompt blocked ({feedback['blockReason']})")
+                for candidate in event.get("candidates") or []:
+                    content = candidate.get("content") or {}
+                    for part in content.get("parts") or []:
+                        if part.get("thought"):
+                            continue
+                        text = part.get("text") or ""
+                        if text:
+                            on_text(text)
+    except urllib.error.HTTPError as exc:
+        raise ProviderError(summarize_http_error(exc)) from exc
+    except urllib.error.URLError as exc:
+        raise ProviderError(f"connection error: {exc.reason}") from exc
+    except TimeoutError as exc:
+        raise ProviderError("request timed out") from exc
+
+
+def ask_stream(question: str, on_text) -> str:
+    """Envía la pregunta al primer proveedor disponible y devuelve su nombre."""
+    providers = configured_providers()
+    if not providers:
+        raise ProviderError(
+            "No API keys configured. Add GROQ_API_KEY (and optionally "
+            "GEMINI_API_KEY) to .env and run install/07-copy-configs.sh."
+        )
+
+    errors: list[str] = []
+    for provider in providers:
+        emitted = False
+        last_char = ""
+
+        def emit(chunk: str) -> None:
+            nonlocal emitted, last_char
+            emitted = True
+            last_char = chunk[-1]
+            on_text(chunk)
+
+        try:
+            if provider == "groq":
+                stream_groq(question, emit)
+            elif provider == "gemini":
+                stream_gemini(question, emit)
+            else:
+                continue
+        except (ProviderError, TimeoutError, OSError) as exc:
+            if emitted:
+                raise ProviderError(f"{provider}: error after response started ({exc})") from exc
+            errors.append(f"{provider}: {exc}")
+            continue
+
+        if not emitted:
+            errors.append(f"{provider}: empty response")
+            continue
+        return provider
+
+    raise ProviderError("; ".join(errors) if errors else "no provider available")
+
+
+# ---------------------------------------------------------------------------
+# Interfaz interactiva
+# ---------------------------------------------------------------------------
+
+HISTORY_LIMIT = 100
+
+
+def history_path() -> Path:
+    return Path(os.environ.get("AI_ASK_HISTORY_FILE", Path.home() / ".local/state/ai-ask/history"))
+
+
+def load_history() -> list[str]:
+    path = history_path()
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return [line for line in lines if line.strip()][-HISTORY_LIMIT:]
+
+
+def save_history(history: list[str]) -> None:
+    path = history_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(history[-HISTORY_LIMIT:]) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def write_out(text: str) -> None:
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def header_text(providers: list[str]) -> str:
+    names = []
+    if "groq" in providers:
+        names.append("Groq")
+    if "gemini" in providers:
+        names.append("Gemini")
+    chain = " → ".join(names) if names else "no keys"
+    return (
+        f"{ACCENT}{BOLD} Quick AI{RESET}{DIM} · {chain} · Enter ask · Esc quit · Ctrl+L clear{RESET}\r\n\r\n"
+    )
+
+
+def read_utf8_char(fd: int, first: bytes) -> str:
+    byte = first[0]
+    if byte < 0x80:
+        return first.decode("ascii")
+    if byte >> 5 == 0b110:
+        needed = 2
+    elif byte >> 4 == 0b1110:
+        needed = 3
+    elif byte >> 3 == 0b11110:
+        needed = 4
+    else:
+        return ""
+    data = first
+    while len(data) < needed:
+        chunk = os.read(fd, 1)
+        if not chunk:
+            break
+        data += chunk
+    return data.decode("utf-8", "ignore")
+
+
+def read_line(prompt: str, draw_header) -> str:
+    """Editor de línea mínimo en modo raw: Esc sale, flechas navegan historial."""
+    history = load_history()
+    hist_index = len(history)
+    draft = ""
+    buf: list[str] = []
+    cursor = 0
+
+    fd = sys.stdin.fileno()
+    old_attrs = termios.tcgetattr(fd)
+
+    def redraw() -> None:
+        suffix = "".join(buf[cursor:])
+        write_out("\r\x1b[2K" + prompt + "".join(buf))
+        if suffix:
+            write_out(f"\x1b[{len(suffix)}D")
+
+    try:
+        tty.setraw(fd)
+        redraw()
+        while True:
+            raw = os.read(fd, 1)
+            if not raw:
+                raise PopupExit
+            byte = raw[0]
+
+            if byte in (13, 10):  # Enter
+                write_out("\r\n")
+                return "".join(buf)
+            if byte == 3:  # Ctrl+C
+                raise PopupExit
+            if byte == 4:  # Ctrl+D
+                if not buf:
+                    raise PopupExit
+                continue
+            if byte == 27:  # Esc o secuencia de flechas
+                ready, _, _ = select.select([fd], [], [], 0.03)
+                if not ready:
+                    raise PopupExit
+                seq = os.read(fd, 1)
+                if seq in (b"[", b"O"):
+                    while True:
+                        ready, _, _ = select.select([fd], [], [], 0.01)
+                        if not ready:
+                            break
+                        more = os.read(fd, 1)
+                        seq += more
+                        if len(seq) >= 2 and seq[-1:].isalpha():
+                            break
+                if seq in (b"[A", b"OA"):  # Up
+                    if hist_index > 0:
+                        if hist_index == len(history):
+                            draft = "".join(buf)
+                        hist_index -= 1
+                        buf = list(history[hist_index])
+                        cursor = len(buf)
+                        redraw()
+                elif seq in (b"[B", b"OB"):  # Down
+                    if hist_index < len(history):
+                        hist_index += 1
+                        if hist_index == len(history):
+                            buf = list(draft)
+                        else:
+                            buf = list(history[hist_index])
+                        cursor = len(buf)
+                        redraw()
+                elif seq in (b"[C", b"OC"):  # Right
+                    if cursor < len(buf):
+                        cursor += 1
+                        redraw()
+                elif seq in (b"[D", b"OD"):  # Left
+                    if cursor > 0:
+                        cursor -= 1
+                        redraw()
+                elif seq == b"[H" or seq == b"OH":  # Home
+                    cursor = 0
+                    redraw()
+                elif seq == b"[F" or seq == b"OF":  # End
+                    cursor = len(buf)
+                    redraw()
+                elif seq == b"[3~":  # Delete
+                    if cursor < len(buf):
+                        del buf[cursor]
+                        redraw()
+                continue
+            if byte in (8, 127):  # Backspace
+                if cursor > 0:
+                    cursor -= 1
+                    del buf[cursor]
+                    redraw()
+                continue
+            if byte == 21:  # Ctrl+U
+                buf.clear()
+                cursor = 0
+                redraw()
+                continue
+            if byte == 23:  # Ctrl+W
+                if cursor > 0:
+                    start = cursor
+                    while start > 0 and buf[start - 1].isspace():
+                        start -= 1
+                    while start > 0 and not buf[start - 1].isspace():
+                        start -= 1
+                    del buf[start:cursor]
+                    cursor = start
+                    redraw()
+                continue
+            if byte == 12:  # Ctrl+L
+                write_out("\x1b[2J\x1b[H")
+                draw_header()
+                redraw()
+                continue
+            if byte < 32:
+                continue
+
+            char = read_utf8_char(fd, raw)
+            if not char:
+                continue
+            for ch in char:
+                buf.insert(cursor, ch)
+                cursor += 1
+            redraw()
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+
+
+def run_interactive(providers: list[str]) -> int:
+    write_out("\x1b[2J\x1b[H")
+    write_out(header_text(providers))
+    prompt = f"{ACCENT}› {RESET}"
+
+    while True:
+        try:
+            question = read_line(prompt, lambda: write_out(header_text(providers))).strip()
+        except (PopupExit, KeyboardInterrupt, EOFError):
+            break
+        if not question:
+            continue
+        if question.lower() in ("/exit", "/quit"):
+            break
+
+        history = load_history()
+        if not history or history[-1] != question:
+            history.append(question)
+            save_history(history)
+
+        started = time.perf_counter()
+        first_token: float | None = None
+        printed = ""
+        last_char = ""
+
+        def on_text(chunk: str) -> None:
+            nonlocal first_token, printed, last_char
+            if first_token is None:
+                first_token = time.perf_counter() - started
+            printed += chunk
+            last_char = chunk[-1]
+            write_out(chunk)
+
+        try:
+            provider = ask_stream(question, on_text)
+        except KeyboardInterrupt:
+            if last_char and last_char != "\n":
+                write_out("\n")
+            break
+        except (ProviderError, TimeoutError, OSError) as exc:
+            if last_char and last_char != "\n":
+                write_out("\n")
+            write_out(f"{RED}Error:{RESET} {exc}\n\n")
+            continue
+
+        elapsed = time.perf_counter() - started
+        if last_char and last_char != "\n":
+            write_out("\n")
+        ttft = f" · 1er token {first_token:.2f}s" if first_token is not None else ""
+        write_out(f"{GRAY}  {provider} · {elapsed:.2f}s{ttft}{RESET}\n\n")
+    return 0
+
+
+def run_once(question: str) -> int:
+    printed = ""
+
+    def on_text(chunk: str) -> None:
+        nonlocal printed
+        printed += chunk
+        write_out(chunk)
+
+    try:
+        ask_stream(question, on_text)
+    except KeyboardInterrupt:
+        return 130
+    except (ProviderError, TimeoutError, OSError) as exc:
+        print(f"ai-ask: {exc}", file=sys.stderr)
+        return 1
+    if printed and not printed.endswith("\n"):
+        write_out("\n")
+    return 0
+
+
+def show_help() -> None:
+    print(
+        """ai-ask — quick questions with Groq (and Gemini fallback)
+
+Usage:
+  ai-ask "question"     one-shot query (plain output, good for scripts)
+  ai-ask                interactive mode (popup or terminal)
+  ai-ask -              read the question from stdin
+  ai-ask --help         show this help
+
+Keys (in ~/.config/dotfiles/secrets.env or the environment):
+  GROQ_API_KEY          primary provider (default)
+  GEMINI_API_KEY        optional fallback
+
+Optional variables:
+  AI_ASK_PROVIDERS      provider order (default: groq,gemini)
+  AI_ASK_GROQ_MODEL     default: openai/gpt-oss-120b
+  AI_ASK_GEMINI_MODEL   default: gemini-3.5-flash-lite
+  AI_ASK_MAX_TOKENS     default: 350
+  AI_ASK_REASONING_EFFORT  default: low (gpt-oss models)
+  AI_ASK_TIMEOUT        seconds (default: 25)
+
+Interactive shortcuts:
+  Enter send · Esc/Ctrl+C quit · Ctrl+L clear
+  ↑/↓ history · Ctrl+U clear line · Ctrl+W delete word"""
+    )
+
+
+def main(argv: list[str]) -> int:
+    load_secrets()
+
+    if any(arg in ("-h", "--help") for arg in argv):
+        show_help()
+        return 0
+
+    question = " ".join(argv).strip()
+    if not argv:
+        if sys.stdin.isatty():
+            return run_interactive(configured_providers())
+        question = sys.stdin.read().strip()
+    elif question == "-":
+        question = sys.stdin.read().strip()
+
+    if not question:
+        print("ai-ask: enter a question or use --help", file=sys.stderr)
+        return 2
+    return run_once(question)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main(sys.argv[1:]))
+    except BrokenPipeError:
+        try:
+            sys.stdout.close()
+        except Exception:
+            pass
+        raise SystemExit(0)

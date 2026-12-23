@@ -28,27 +28,32 @@ Each project keeps its configuration in `.agents/`:
 
 ### OpenCode
 
-OpenCode looks for skills in multiple locations:
+OpenCode V2 (installed version) looks for project configuration in `.opencode/` and persistent instructions in `AGENTS.md`:
 
 ```
-# Project (high priority)
+# Project
 ~/your-project/
-├── .opencode/
-│   └── skills/<name>/SKILL.md
-├── .claude/
-│   └── skills/<name>/SKILL.md
-└── .agents/
-    └── skills/<name>/SKILL.md
+├── AGENTS.md                    # persistent project instructions (auto-loaded)
+└── .opencode/
+    ├── opencode.jsonc           # project config (permissions, instructions, optional model)
+    ├── agents/<name>.md         # primary agents and subagents
+    ├── commands/<name>.md       # custom slash commands
+    ├── context/                 # project docs loaded on demand
+    └── skills/<name>/SKILL.md   # optional project skills
 
 # Global (all sessions)
 ~/.config/opencode/
-├── opencode.jsonc           # global configuration
+├── opencode.json               # global config (plugins, provider, MCPs)
 └── skills/<name>/SKILL.md
-~/.claude/skills/<name>/SKILL.md
-~/.agents/skills/<name>/SKILL.md
 ```
 
-> **Advantage:** OpenCode reuses the same `.agents/skills/` as Freebuff. Installing skills once works for both.
+The per-project harness is scaffolded from `opencode/template/`:
+
+```bash
+opencode-harness init /path/to/project
+```
+
+It uses OpenCode's built-in `build`, `plan` and `explore` agents plus read-only `reviewer` and `verifier` subagents, with `/feature`, `/check`, `/review` and `/learn` commands. See [`opencode/README.md`](opencode/README.md). The global config with the DCP plugin is tracked in `opencode/global/opencode.json` and deployed by `dot-sync`.
 
 ---
 
@@ -206,11 +211,11 @@ nano .gitignore
 
 | File | Contents |
 |---|---|
-| `opencode.jsonc` | Global configuration (MCPs, permissions, model) |
+| `opencode.json` | Global configuration (plugins, providers, MCPs) |
 | `skills/` | Global skills (available in all projects) |
 
 > **Freebuff:** `settings.json` syncs automatically with your account.
-> **OpenCode:** `opencode.jsonc` syncs via git (add it to dotfiles).
+> **OpenCode:** `opencode.json` is tracked at `opencode/global/opencode.json` and deployed with `dot-sync`; `cli.json`, `tui.jsonc` and `dcp.jsonc` remain machine-local for now.
 
 ---
 
@@ -226,4 +231,5 @@ nano .gitignore
 - Docs: https://opencode.ai/docs
 - Skills: https://opencode.ai/docs/skills/
 - Agents: https://opencode.ai/docs/agents/
-- Config: `~/.config/opencode/opencode.jsonc`
+- Config: `~/.config/opencode/opencode.json` (tracked in `opencode/global/opencode.json`)
+- Project harness: `opencode/README.md`

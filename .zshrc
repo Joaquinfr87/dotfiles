@@ -3,8 +3,11 @@
 # ==============================================================================
 
 # --- ALTERNATIVE MODE: OH MY ZSH + POWERLEVEL10K ------------------------------
-# If you prefer Oh My Zsh instead of native Zsh + Starship,
-# set 'export USE_OH_MY_ZSH=true' in your ~/.zshrc.local file
+# The installer writes the chosen mode to ~/.dotfiles_shell. You can still
+# override it with 'export USE_OH_MY_ZSH=true' in ~/.zshrc.local.
+if [[ -z "${USE_OH_MY_ZSH:-}" && -f "$HOME/.dotfiles_shell" ]]; then
+  [[ "$(<"$HOME/.dotfiles_shell")" == "omz" ]] && export USE_OH_MY_ZSH=true
+fi
 if [[ "${USE_OH_MY_ZSH:-false}" == "true" && -d "$HOME/.oh-my-zsh" ]]; then
   if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
     source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
@@ -110,6 +113,7 @@ fi
 typeset -U path PATH
 path=(
   "$HOME/.local/bin"
+  "$HOME/.cargo/bin"
   "$HOME/repos/dotfiles/bin"
   "$HOME/.opencode/bin"
   $path
@@ -210,16 +214,19 @@ case "$DOTFILES_MUX" in
 esac
 unset DOTFILES_MUX
 
-# Open the notes vault with Neovim
+# Open the notes vault with Neovim (NOTES_VAULT defaults to ~/repos/notes)
 notes() {
-  cd ~/repos/notas || return
-  if [[ "$1" == "-n" ]]; then
+  local vault="${NOTES_VAULT:-$HOME/repos/notes}"
+  mkdir -p "$vault"
+  cd "$vault" || return
+  if [[ "${1:-}" == "-n" ]]; then
     shift
-    nvim +"Obsidian new $*"
+    nvim +"lua require('config.notes').new_note()" "$@"
   else
     nvim "$@"
   fi
 }
 
-# --- LOAD LOCAL / PRIVATE CONFIGURATION IF PRESENT (not in git) ----------------
+# --- LOAD SECRETS AND LOCAL CONFIGURATION IF PRESENT (not in git) --------------
+[[ -f "$HOME/.config/dotfiles/secrets.env" ]] && source "$HOME/.config/dotfiles/secrets.env"
 [[ -f "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"

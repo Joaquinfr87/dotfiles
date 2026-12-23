@@ -18,8 +18,16 @@ YELLOW='\033[38;5;214m'
 RED='\033[38;5;167m'
 NC='\033[0m'
 
-# Dotfiles repository directory
-DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Dotfiles repository directory (works both from the repo and from ~/.local/bin)
+_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_candidate="$(cd "$_script_dir/.." && pwd)"
+if [[ -d "$_candidate/install" && -d "$_candidate/bin" ]]; then
+  DOTFILES_DIR="$_candidate"
+elif [[ -d "$HOME/repos/dotfiles/.git" ]]; then
+  DOTFILES_DIR="$HOME/repos/dotfiles"
+else
+  DOTFILES_DIR="$_candidate"
+fi
 BACKUP_ROOT="$HOME/.dotfiles_backup"
 
 log_info() { echo -e "${BLUE}==>${NC} ${BOLD}$*${NC}"; }
@@ -68,15 +76,31 @@ esac
 # Format: "repo_path:system_path"
 get_items() {
   local prof=$1
+  local extras="" marker_present=false
+  if [[ -f "$HOME/.dotfiles_extras" ]]; then
+    marker_present=true
+    extras="$(cat "$HOME/.dotfiles_extras" 2>/dev/null || true)"
+  fi
+  # No marker yet (older install): deploy everything for backwards compatibility.
+  has_extra() {
+    if [[ "$marker_present" == "true" ]]; then
+      [[ " $extras " == *" $1 "* ]]
+    else
+      return 0
+    fi
+  }
+
   local items=(
     # Core items (server + desktop)
     ".zshrc:$HOME/.zshrc"
     ".zprofile:$HOME/.zprofile"
     "git/config:$HOME/.config/git/config"
     "git/ignore:$HOME/.config/git/ignore"
+    "opencode/global/opencode.json:$HOME/.config/opencode/opencode.json"
     "bin/sessionizer:$HOME/.local/bin/sessionizer"
     "bin/dot-sync:$HOME/.local/bin/dot-sync"
-    "bin/displays:$HOME/.local/bin/displays"
+    "bin/opencode-harness:$HOME/.local/bin/opencode-harness"
+    "bin/ai-ask:$HOME/.local/bin/ai-ask"
     "nvim:$HOME/.config/nvim"
     "starship/starship.toml:$HOME/.config/starship.toml"
     "environment.d/10-path.conf:$HOME/.config/environment.d/10-path.conf"
@@ -94,8 +118,35 @@ get_items() {
     )
   fi
 
+  # Extras: only deploy configs for tools selected for this installation.
+  if has_extra rmpc; then
+    items+=(
+      "rmpc/config.ron:$HOME/.config/rmpc/config.ron"
+      "rmpc/themes/gruvbox-dark.ron:$HOME/.config/rmpc/themes/gruvbox-dark.ron"
+    )
+    if [[ "$prof" == "desktop" ]]; then
+      items+=(
+        "mpd/mpd.conf:$HOME/.config/mpd/mpd.conf"
+        "mpdris2/mpDris2.conf:$HOME/.config/mpDris2/mpDris2.conf"
+        "systemd/user/mpd.service.d/runtime.conf:$HOME/.config/systemd/user/mpd.service.d/runtime.conf"
+      )
+    else
+      items+=(
+        "mpd/mpd.server.conf:$HOME/.config/mpd/mpd.conf"
+      )
+    fi
+  fi
+
+  if [[ "$prof" == "desktop" ]] && has_extra concord; then
+    items+=(
+      "concord/config.toml:$HOME/.config/concord/config.toml"
+    )
+  fi
+
   if [[ "$prof" == "desktop" ]]; then
     items+=(
+      "bin/displays:$HOME/.local/bin/displays"
+      "bin/ai-popup:$HOME/.local/bin/ai-popup"
       "sway:$HOME/.config/sway"
       "noctalia/config.toml:$HOME/.config/noctalia/config.toml"
       "noctalia/settings.toml:$HOME/.local/state/noctalia/settings.toml"
@@ -151,11 +202,17 @@ cmd_deploy() {
       cp -r "$src" "$sys_target"
     else
       rm -f "$sys_target" 2>/dev/null || true
-      if [[ "$repo_rel" == "noctalia/settings.toml" && -n "$HOME" ]]; then
-        sed "s|/home/[^/]*|$HOME|g" "$src" > "$sys_target"
-      else
-        cp -f "$src" "$sys_target"
-      fi
+      case "$repo_rel" in
+        noctalia/settings.toml|mpd/mpd.conf|mpd/mpd.server.conf|mpdris2/mpDris2.conf|rmpc/config.ron)
+          # Rewrite the owner's home and runtime directory while deploying.
+          sed -e "s|/home/[^/]*|$HOME|g" \
+              -e "s|/run/user/1000|/run/user/$(id -u)|g" \
+              "$src" > "$sys_target"
+          ;;
+        *)
+          cp -f "$src" "$sys_target"
+          ;;
+      esac
       # Give executable permissions to binaries and scripts
       if [[ "$sys_target" == *"/bin/"* ]]; then
         chmod +x "$sys_target"
@@ -230,9 +287,9 @@ cmd_diff() {
         found_diff=1
       fi
     elif [[ -d "$src" && -d "$sys_target" ]]; then
-      if ! diff -ru -x ".git" -x "lazy-lock.json" "$src" "$sys_target" >/dev/null 2>&1; then
+      if ! diff -ru -x ".git"  "$src" "$sys_target" >/dev/null 2>&1; then
         echo -e "\n${YELLOW}=== Differences in directory: $repo_rel <-> $sys_target ===${NC}"
-        diff -ru --color=auto -x ".git" -x "lazy-lock.json" "$src" "$sys_target" || true
+        diff -ru --color=auto -x ".git"  "$src" "$sys_target" || true
         found_diff=1
       fi
     fi

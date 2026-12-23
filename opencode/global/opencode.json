@@ -1,0 +1,12 @@
+{
+  "plugins": [
+    "@tarquinen/opencode-dcp@latest"
+  ],
+  "providers": {
+    "opencode-go": {
+      "settings": {
+        "baseURL": "http://127.0.0.1:17321/sleev/opencode/opencode-go"
+      }
+    }
+  }
+}

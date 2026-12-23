@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# opencode-harness — scaffold minimal per-project OpenCode agent harness
+set -euo pipefail
+
+_script_path="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
+_script_dir="$(cd "$(dirname "$_script_path")" && pwd)"
+_repo_root="$(cd "$_script_dir/.." && pwd)"
+
+TEMPLATE_DIR="${OPENCODE_HARNESS_TEMPLATE:-$_repo_root/opencode/template}"
+if [[ ! -d "$TEMPLATE_DIR" && -d "$HOME/repos/dotfiles/opencode/template" ]]; then
+  TEMPLATE_DIR="$HOME/repos/dotfiles/opencode/template"
+fi
+
+usage() {
+  cat <<'EOF'
+opencode-harness — harness de agentes OpenCode por proyecto
+
+Uso:
+  opencode-harness init [directorio]   Copia la plantilla al proyecto (por defecto: .)
+  opencode-harness help                Muestra esta ayuda
+
+Archivos que instala en el proyecto (sin sobrescribir los existentes):
+  AGENTS.md
+  .opencode/opencode.jsonc
+  .opencode/agents/reviewer.md
+  .opencode/agents/verifier.md
+  .opencode/commands/feature.md
+  .opencode/commands/check.md
+  .opencode/commands/review.md
+  .opencode/commands/learn.md
+  .opencode/context/README.md
+
+Si el proyecto ya tiene AGENTS.md, la plantilla se guarda en .opencode/AGENTS.template.md.
+EOF
+}
+
+cmd="${1:-help}"
+case "$cmd" in
+  -h|--help|help)
+    usage
+    exit 0
+    ;;
+  init)
+    target="${2:-.}"
+    if [[ ! -d "$TEMPLATE_DIR" ]]; then
+      echo "ERROR: no se encontró la plantilla en $TEMPLATE_DIR" >&2
+      echo "Ejecuta dot-sync deploy o indica OPENCODE_HARNESS_TEMPLATE=/ruta/a/opencode/template" >&2
+      exit 1
+    fi
+
+    mkdir -p "$target"
+    target_abs="$(cd "$target" && pwd)"
+
+    created=()
+    skipped=()
+    while IFS= read -r -d '' src; do
+      rel="${src#"$TEMPLATE_DIR"/}"
+      dest="$target_abs/$rel"
+
+      # Never overwrite an existing AGENTS.md; keep the template nearby instead.
+      if [[ "$rel" == "AGENTS.md" && -e "$dest" ]]; then
+        dest="$target_abs/.opencode/AGENTS.template.md"
+      fi
+
+      if [[ -e "$dest" ]]; then
+        skipped+=("${dest#"$target_abs"/}")
+        continue
+      fi
+
+      mkdir -p "$(dirname "$dest")"
+      cp "$src" "$dest"
+      created+=("${dest#"$target_abs"/}")
+    done < <(find "$TEMPLATE_DIR" -type f -print0 | sort -z)
+
+    echo "Harness instalado en: $target_abs"
+    echo ""
+    if (( ${#created[@]} > 0 )); then
+      echo "Creados:"
+      printf '  + %s\n' "${created[@]}"
+    fi
+    if (( ${#skipped[@]} > 0 )); then
+      echo ""
+      echo "Ya existían (no se tocaron):"
+      printf '  = %s\n' "${skipped[@]}"
+    fi
+    echo ""
+    echo "Siguientes pasos:"
+    echo "  1. Edita AGENTS.md y completa los TODO (stack, comandos, reglas, mapa)."
+    echo "  2. Ajusta permisos en .opencode/opencode.jsonc si quieres otra política."
+    echo "  3. Revisa la lista blanca/ask de shell en .opencode/agents/verifier.md."
+    echo "  4. Abre OpenCode en el proyecto: /feature, /check, /review, /learn."
+    ;;
+  *)
+    echo "ERROR: comando desconocido: $cmd" >&2
+    echo "" >&2
+    usage >&2
+    exit 1
+    ;;
+esac

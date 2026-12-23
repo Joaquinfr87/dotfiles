@@ -4,6 +4,8 @@
 # --- System and utilities ---
 bindsym $mod+Return exec $term
 bindsym $mod+Shift+Return exec $term -e $sessionizer
+# Quick AI popup (floating Kitty with ai-ask)
+bindsym $mod+Shift+i exec ai-popup
 bindsym $mod+Shift+b exec $web-browser
 bindsym $mod+Shift+q kill
 bindsym $mod+Shift+c reload

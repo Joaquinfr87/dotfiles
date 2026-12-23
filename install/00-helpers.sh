@@ -4,11 +4,55 @@
 # ==============================================================================
 set -euo pipefail
 
-# Make sure ~/.local/bin is available during the installation
-export PATH="$HOME/.local/bin:$PATH"
+# Make sure ~/.local/bin and ~/.cargo/bin are available during the installation
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
 # Avoid interactive APT/debconf prompts blocking the terminal
 export DEBIAN_FRONTEND=noninteractive
+
+# Repository root (works from install/*.sh and bin/* helpers)
+DOTFILES_ROOT="${DOTFILES_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+
+# Load optional local installer configuration (.env, ignored by git).
+# Existing environment variables take precedence over values from .env.
+load_dotfiles_env() {
+  [[ -f "$DOTFILES_ROOT/.env" ]] || return 0
+  local line key val
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    line="${line#export }"
+    [[ "$line" == *=* ]] || continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key%"${key##*[![:space:]]}"}"
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    val="${val#"${val%%[![:space:]]*}"}"
+    val="${val%"${val##*[![:space:]]}"}"
+    if [[ "$val" == \"*\" && "$val" == *\" && ${#val} -ge 2 ]]; then
+      val="${val:1:${#val}-2}"
+    elif [[ "$val" == \'*\' && "$val" == *\' && ${#val} -ge 2 ]]; then
+      val="${val:1:${#val}-2}"
+    fi
+    if [[ -z "${!key+x}" ]]; then
+      export "$key=$val"
+    fi
+  done < "$DOTFILES_ROOT/.env"
+}
+load_dotfiles_env
+
+# Detect the installation profile: explicit env > saved marker > graphical hint
+dotfiles_profile() {
+  if [[ -n "${DOTFILES_PROFILE:-}" ]]; then
+    echo "$DOTFILES_PROFILE"
+  elif [[ -f "$HOME/.dotfiles_profile" ]]; then
+    tr -d '[:space:]' < "$HOME/.dotfiles_profile"
+  elif command -v sway >/dev/null 2>&1 || [[ -d "$HOME/.config/sway" ]]; then
+    echo "desktop"
+  else
+    echo "server"
+  fi
+}
 
 # ANSI colors
 BOLD='\033[1m'

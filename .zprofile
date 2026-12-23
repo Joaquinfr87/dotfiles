@@ -13,6 +13,10 @@ if [ -d "$HOME/repos/dotfiles/bin" ]; then
     PATH="$HOME/repos/dotfiles/bin:$PATH"
 fi
 
+if [ -d "$HOME/.cargo/bin" ]; then
+    PATH="$HOME/.cargo/bin:$PATH"
+fi
+
 export PATH
 
 # If we are on tty1 and Sway is installed, start the graphical session (Wayland)

@@ -15,7 +15,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/00-helpers.sh"
 
-log_step "Configuring Zsh and the Starship prompt (native / no Oh My Zsh)"
+SHELL_MODE="${DOTFILES_SHELL:-starship}"
+case "${1:-}" in
+  --omz|omz) SHELL_MODE="omz" ;;
+  --starship|starship) SHELL_MODE="starship" ;;
+esac
+if [[ "$SHELL_MODE" != "starship" && "$SHELL_MODE" != "omz" ]]; then
+  log_warn "Unknown shell mode '$SHELL_MODE'; falling back to starship."
+  SHELL_MODE="starship"
+fi
+
+log_step "Configuring Zsh ($([[ "$SHELL_MODE" == "omz" ]] && echo 'Oh My Zsh + Powerlevel10k' || echo 'Starship / native Zsh'))"
 
 require_debian_13
 
@@ -30,14 +40,28 @@ if [[ -n "$ZSH_BIN" && "${SHELL:-}" != "$ZSH_BIN" ]]; then
   fi
 fi
 
-# 2. Install Starship (Rust prompt)
-if ! has_cmd starship; then
-  log_info "Installing Starship in ~/.local/bin/starship..."
-  mkdir -p "$HOME/.local/bin"
-  curl -sS https://starship.rs/install.sh | sh -s -- -y -b "$HOME/.local/bin"
-  log_ok "Starship installed successfully."
+# 2. Prompt: install only the chosen environment
+if [[ "$SHELL_MODE" == "starship" ]]; then
+  if ! has_cmd starship; then
+    log_info "Installing Starship in ~/.local/bin/starship..."
+    mkdir -p "$HOME/.local/bin"
+    curl -sS https://starship.rs/install.sh | sh -s -- -y -b "$HOME/.local/bin"
+    log_ok "Starship installed successfully."
+  else
+    log_ok "Starship is already installed: $(starship --version | head -n 1)"
+  fi
 else
-  log_ok "Starship is already installed: $(starship --version | head -n 1)"
+  log_info "Installing Oh My Zsh and Powerlevel10k..."
+  if [[ ! -d "$HOME/.oh-my-zsh" ]]; then
+    # IMPORTANT: pass "" --unattended --keep-zshrc so Oh My Zsh never runs
+    # 'exec zsh -l' and blocks the main installer flow.
+    sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended --keep-zshrc || true
+  fi
+  ZSH_CUSTOM="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}"
+  if [[ ! -d "$ZSH_CUSTOM/themes/powerlevel10k" ]]; then
+    git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$ZSH_CUSTOM/themes/powerlevel10k" || true
+  fi
+  log_ok "Oh My Zsh and Powerlevel10k installed."
 fi
 
 # 3. Install native Zsh plugins (no Oh My Zsh dependency)
@@ -60,20 +84,7 @@ else
   log_ok "zsh-syntax-highlighting is already installed."
 fi
 
-# 4. Optional Oh My Zsh + Powerlevel10k (--omz)
-INSTALL_OMZ="${1:-false}"
-if [[ "$INSTALL_OMZ" == "--omz" || "$INSTALL_OMZ" == "true" ]]; then
-  log_info "Installing Oh My Zsh and Powerlevel10k as an alternative environment..."
-  if [[ ! -d "$HOME/.oh-my-zsh" ]]; then
-    # IMPORTANT: pass "" --unattended --keep-zshrc so Oh My Zsh never runs
-    # 'exec zsh -l' and blocks the main installer flow.
-    sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended --keep-zshrc || true
-  fi
-  ZSH_CUSTOM="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}"
-  if [[ ! -d "$ZSH_CUSTOM/themes/powerlevel10k" ]]; then
-    git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$ZSH_CUSTOM/themes/powerlevel10k" || true
-  fi
-  log_ok "Oh My Zsh and Powerlevel10k installed as an alternative environment."
-fi
-
-log_ok "Zsh and Starship configuration complete."
+# 4. Persist the chosen shell mode; ~/.zshrc reads this marker.
+echo "$SHELL_MODE" > "$HOME/.dotfiles_shell"
+log_ok "Shell mode saved: $SHELL_MODE"
+log_ok "Zsh configuration complete."

@@ -5,7 +5,7 @@
 # __timeout__ progress bar, which reflects the countdown. The animated boot
 # splash is handled by Plymouth after GRUB hands off to the kernel.
 #
-# Install with install/09-grub.sh. Fonts (Dotfiles Regular 16/28/36) are
+# Install with install/10-grub.sh. Fonts (Dotfiles Regular 16/28/36) are
 # generated from IosevkaTerm by the installer and loaded automatically from
 # this directory.
 #

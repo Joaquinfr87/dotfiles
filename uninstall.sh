@@ -27,6 +27,7 @@ source "$INSTALL_DIR/00-helpers.sh"
 FORCE=false
 KEEP_EXTRAS=false
 RESTORE_BACKUP=false
+REMOVE_SECRETS=false
 
 for arg in "$@"; do
   case "$arg" in
@@ -39,6 +40,9 @@ for arg in "$@"; do
     --restore-backup)
       RESTORE_BACKUP=true
       ;;
+    --remove-secrets)
+      REMOVE_SECRETS=true
+      ;;
     -h|--help)
       echo "Usage: ./uninstall.sh [OPTIONS]"
       echo ""
@@ -46,6 +50,7 @@ for arg in "$@"; do
       echo "  -y, --yes, --force   Run the uninstall without interactive confirmation"
       echo "  --keep-extras        Keep Node.js, NVM and the extra AI tools"
       echo "  --restore-backup     Restore the previous backup from ~/.dotfiles_backup if present"
+      echo "  --remove-secrets     Also delete ~/.config/dotfiles/secrets.env"
       echo "  -h, --help           Show this help"
       exit 0
       ;;
@@ -56,6 +61,9 @@ for arg in "$@"; do
 done
 
 require_debian_13
+PROFILE="$(dotfiles_profile)"
+IS_DESKTOP=false
+[[ "$PROFILE" == "desktop" ]] && IS_DESKTOP=true
 
 # ------------------------------------------------------------------------------
 # Close the graphical session automatically from a text TTY
@@ -115,8 +123,13 @@ echo "  ██║   ██║██║╚██╗██║██║██║╚
 echo "  ╚██████╔╝██║ ╚███║██║██║ ╚████║███████║   ██║   ██║  ██║██║  ██║██╗    "
 echo "   ╚═════╝ ╚═╝  ╚═══╝╚═╝╚═╝  ╚═══╝╚══════╝   ╚═╝   ╚═╝  ╚═╝╚══════╝╚═╝    "
 echo -e "${NC}"
-echo -e "${BOLD}${RED}WARNING: this script will uninstall the graphical environments, utilities${NC}"
+if [[ "$IS_DESKTOP" == "true" ]]; then
+  echo -e "${BOLD}${RED}WARNING: this script will uninstall the graphical environment, utilities${NC}"
+else
+  echo -e "${BOLD}${RED}WARNING: this script will uninstall the terminal/server utilities${NC}"
+fi
 echo -e "${BOLD}${RED}and dotfiles configurations installed on this machine, leaving it clean.${NC}"
+echo -e "Profile detected: ${BOLD}$PROFILE${NC}"
 echo -e "Repository to keep: ${BLUE}$DOTFILES_DIR${NC}\n"
 
 # ------------------------------------------------------------------------------
@@ -200,35 +213,49 @@ fi
 log_step "1. Stopping and disabling system services"
 
 if has_cmd systemctl; then
-  log_info "Disabling the greetd service (display manager)..."
-  run_sudo systemctl disable --now greetd.service 2>/dev/null || true
+  if [[ "$IS_DESKTOP" == "true" ]]; then
+    log_info "Disabling the greetd service (display manager)..."
+    run_sudo systemctl disable --now greetd.service 2>/dev/null || true
 
-  log_info "Stopping PipeWire user services..."
-  systemctl --user stop pipewire wireplumber pipewire-pulse 2>/dev/null || true
-  systemctl --user disable pipewire wireplumber pipewire-pulse 2>/dev/null || true
+    log_info "Stopping PipeWire user services..."
+    systemctl --user stop pipewire wireplumber pipewire-pulse 2>/dev/null || true
+    systemctl --user disable pipewire wireplumber pipewire-pulse 2>/dev/null || true
+  fi
+
+  if [[ "$IS_DESKTOP" == "true" ]]; then
+    log_info "Stopping user MPD and mpDris2 services..."
+    systemctl --user disable --now mpd.service mpDris2.service 2>/dev/null || true
+  else
+    log_info "Stopping user MPD service..."
+    systemctl --user disable --now mpd.service 2>/dev/null || true
+  fi
   log_ok "Services stopped."
 fi
 
 # If the installer switched this machine from ifupdown to NetworkManager,
 # restore the original ifupdown configuration before continuing.
-if [[ -x "$INSTALL_DIR/10-network-manager.sh" && -f /etc/network/.dotfiles-networkmanager ]]; then
+if [[ -x "$INSTALL_DIR/11-network-manager.sh" && -f /etc/network/.dotfiles-networkmanager ]]; then
   log_info "Restoring the original ifupdown network backend..."
-  "$INSTALL_DIR/10-network-manager.sh" --restore || log_warn "Could not restore ifupdown automatically."
+  "$INSTALL_DIR/11-network-manager.sh" --restore || log_warn "Could not restore ifupdown automatically."
 fi
 
 # ------------------------------------------------------------------------------
-# 2. Revert the display manager and greeter
+# 2. Revert the display manager and greeter (desktop only)
 # ------------------------------------------------------------------------------
-log_step "2. Cleaning the Noctalia Greeter and greetd configuration"
+if [[ "$IS_DESKTOP" == "true" ]]; then
+  log_step "2. Cleaning the Noctalia Greeter and greetd configuration"
 
-run_sudo rm -f /etc/greetd/config.toml
-run_sudo rm -rf /var/lib/noctalia-greeter
-log_ok "greetd and greeter files removed."
+  run_sudo rm -f /etc/greetd/config.toml
+  run_sudo rm -rf /var/lib/noctalia-greeter
+  log_ok "greetd and greeter files removed."
 
-# Revert the optional GRUB/Plymouth boot theme before packages are purged.
-if [[ -x "$INSTALL_DIR/09-grub.sh" ]]; then
-  log_info "Reverting the optional GRUB/Plymouth boot theme..."
-  "$INSTALL_DIR/09-grub.sh" --remove --yes || log_warn "Could not fully revert the boot theme."
+  # Revert the optional GRUB/Plymouth boot theme before packages are purged.
+  if [[ -x "$INSTALL_DIR/10-grub.sh" ]]; then
+    log_info "Reverting the optional GRUB/Plymouth boot theme..."
+    "$INSTALL_DIR/10-grub.sh" --remove --yes || log_warn "Could not fully revert the boot theme."
+  fi
+else
+  log_step "2. Skipping desktop-only steps (server profile)"
 fi
 
 # ------------------------------------------------------------------------------
@@ -237,18 +264,6 @@ fi
 log_step "3. Purging installed packages (Sway, Noctalia, Kitty, etc.)"
 
 PACKAGES_TO_PURGE=(
-  noctalia
-  noctalia-greeter
-  greetd
-  nickh-archive-keyring
-  sway
-  xwayland
-  kanshi
-  wl-clipboard
-  pavucontrol
-  kitty
-  foot
-  foot-themes
   git-delta
   fastfetch
   zoxide
@@ -256,9 +271,26 @@ PACKAGES_TO_PURGE=(
   bat
   batcat
   direnv
-  plymouth
-  plymouth-themes
+  mpd
+  mpdris2
 )
+if [[ "$IS_DESKTOP" == "true" ]]; then
+  PACKAGES_TO_PURGE+=(
+    noctalia
+    noctalia-greeter
+    greetd
+    nickh-archive-keyring
+    sway
+    xwayland
+    wl-clipboard
+    pavucontrol
+    kitty
+    foot
+    foot-themes
+    plymouth
+    plymouth-themes
+  )
+fi
 
 INSTALLED_TO_PURGE=()
 for pkg in "${PACKAGES_TO_PURGE[@]}"; do
@@ -272,12 +304,14 @@ if [[ ${#INSTALLED_TO_PURGE[@]} -gt 0 ]]; then
   run_sudo apt-get purge -y "${INSTALLED_TO_PURGE[@]}" || true
 fi
 
-log_info "Removing external APT repositories..."
-run_sudo rm -f /etc/apt/sources.list.d/noctalia-trixie.sources \
-               /etc/apt/preferences.d/noctalia.pref \
-               /etc/apt/sources.list.d/gierens.list \
-               /etc/apt/keyrings/gierens.gpg
-log_ok "External APT sources removed."
+if [[ "$IS_DESKTOP" == "true" ]]; then
+  log_info "Removing external APT repositories..."
+  run_sudo rm -f /etc/apt/sources.list.d/noctalia-trixie.sources \
+                 /etc/apt/preferences.d/noctalia.pref \
+                 /etc/apt/sources.list.d/gierens.list \
+                 /etc/apt/keyrings/gierens.gpg
+  log_ok "External APT sources removed."
+fi
 
 run_sudo apt-get autoremove --purge -y 2>/dev/null || true
 run_sudo apt-get clean 2>/dev/null || true
@@ -302,21 +336,23 @@ log_ok "Shell files backed up to: $BACKUP_SHELL_DIR"
 # ------------------------------------------------------------------------------
 log_step "5. Removing manual binaries and applications"
 
-log_info "Removing Zen Browser..."
-rm -rf "$HOME/.local/share/zen" \
-       "$HOME/.local/bin/zen" \
-       "$HOME/.local/share/applications/zen.desktop" \
-       "$HOME/.local/share/icons/hicolor/128x128/apps/zen.png"
-run_sudo rm -f /usr/local/bin/zen 2>/dev/null || true
+if [[ "$IS_DESKTOP" == "true" ]]; then
+  log_info "Removing Zen Browser..."
+  rm -rf "$HOME/.local/share/zen" \
+         "$HOME/.local/bin/zen" \
+         "$HOME/.local/share/applications/zen.desktop" \
+         "$HOME/.local/share/icons/hicolor/128x128/apps/zen.png"
+  run_sudo rm -f /usr/local/bin/zen 2>/dev/null || true
 
-log_info "Removing the Kitty app (official installer)..."
-rm -rf "$HOME/.local/kitty.app" \
-       "$HOME/.local/bin/kitty" \
-       "$HOME/.local/bin/kitten" \
-       "$HOME/.local/share/applications/kitty.desktop"
-run_sudo rm -f /usr/local/bin/kitty /usr/local/bin/kitten /usr/share/applications/kitty.desktop 2>/dev/null || true
-if has_cmd update-alternatives; then
-  run_sudo update-alternatives --remove x-terminal-emulator /usr/local/bin/kitty 2>/dev/null || true
+  log_info "Removing the Kitty app (official installer)..."
+  rm -rf "$HOME/.local/kitty.app" \
+         "$HOME/.local/bin/kitty" \
+         "$HOME/.local/bin/kitten" \
+         "$HOME/.local/share/applications/kitty.desktop"
+  run_sudo rm -f /usr/local/bin/kitty /usr/local/bin/kitten /usr/share/applications/kitty.desktop 2>/dev/null || true
+  if has_cmd update-alternatives; then
+    run_sudo update-alternatives --remove x-terminal-emulator /usr/local/bin/kitty 2>/dev/null || true
+  fi
 fi
 
 log_info "Removing manual Bluetuith, Lazygit and Git-Delta binaries..."
@@ -331,14 +367,16 @@ rm -rf "$HOME/.cache/starship"
 log_info "Removing Oh My Zsh (if it was installed)..."
 rm -rf "$HOME/.oh-my-zsh"
 
-log_info "Removing Iosevka fonts..."
-rm -rf "$HOME/.local/share/fonts/Iosevka"
-rm -rf "$HOME/.local/share/fonts/IosevkaTerm"
-rm -rf "$HOME/.local/share/fonts/Iosevka-GUI"
-run_sudo rm -rf /usr/local/share/fonts/Iosevka /usr/local/share/fonts/IosevkaTerm 2>/dev/null || true
-if has_cmd fc-cache; then
-  fc-cache -fv "$HOME/.local/share/fonts" >/dev/null 2>&1 || true
-  run_sudo fc-cache -f /usr/local/share/fonts >/dev/null 2>&1 || true
+if [[ "$IS_DESKTOP" == "true" ]]; then
+  log_info "Removing Iosevka fonts..."
+  rm -rf "$HOME/.local/share/fonts/Iosevka"
+  rm -rf "$HOME/.local/share/fonts/IosevkaTerm"
+  rm -rf "$HOME/.local/share/fonts/Iosevka-GUI"
+  run_sudo rm -rf /usr/local/share/fonts/Iosevka /usr/local/share/fonts/IosevkaTerm 2>/dev/null || true
+  if has_cmd fc-cache; then
+    fc-cache -fv "$HOME/.local/share/fonts" >/dev/null 2>&1 || true
+    run_sudo fc-cache -f /usr/local/share/fonts >/dev/null 2>&1 || true
+  fi
 fi
 
 log_info "Removing Tmux plugins and herdr..."
@@ -354,9 +392,9 @@ fi
 rm -rf "$HOME/.config/tmux/plugins" "$HOME/.config/herdr"
 rm -f "$HOME/.local/bin/herdr"
 
-log_info "Removing dot-sync and multiplexer launchers..."
-rm -f "$HOME/.local/bin/tmux-sessionizer" "$HOME/.local/bin/dot-sync" "$HOME/.local/bin/sessionizer"
-run_sudo rm -f /usr/local/bin/tmux-sessionizer /usr/local/bin/dot-sync /usr/local/bin/sessionizer 2>/dev/null || true
+log_info "Removing dot-sync, displays and multiplexer launchers..."
+rm -f "$HOME/.local/bin/tmux-sessionizer" "$HOME/.local/bin/dot-sync" "$HOME/.local/bin/sessionizer" "$HOME/.local/bin/displays" "$HOME/.local/bin/ai-ask" "$HOME/.local/bin/ai-popup"
+run_sudo rm -f /usr/local/bin/tmux-sessionizer /usr/local/bin/dot-sync /usr/local/bin/sessionizer /usr/local/bin/displays /usr/local/bin/ai-ask /usr/local/bin/ai-popup 2>/dev/null || true
 
 # ------------------------------------------------------------------------------
 # 6. Development tools and AI agents (optional)
@@ -373,7 +411,11 @@ if [[ "$KEEP_EXTRAS" != "true" ]]; then
         "$HOME/.local/bin/freebuff" \
         "$HOME/.local/bin/opencode" \
         "$HOME/.local/bin/codex" \
-        "$HOME/.local/bin/agy"
+        "$HOME/.local/bin/agy" \
+        "$HOME/.local/bin/concord" \
+        "$HOME/.local/bin/rmpc" \
+        "$HOME/.local/bin/monkeyterm" \
+        "$HOME/.cargo/bin/concord"
   log_ok "Extra tools removed."
 else
   log_info "Skipping extra tools removal (--keep-extras is set)."
@@ -385,19 +427,36 @@ fi
 log_step "7. Cleaning user configurations in ~/.config"
 
 CONFIGS_TO_REMOVE=(
-  "$HOME/.config/sway"
-  "$HOME/.config/noctalia"
-  "$HOME/.config/kitty"
-  "$HOME/.config/kanshi"
   "$HOME/.config/nvim"
   "$HOME/.config/tmux"
   "$HOME/.config/herdr"
   "$HOME/.config/starship.toml"
   "$HOME/.config/git"
-  "$HOME/.local/state/noctalia"
+  "$HOME/.config/mpd"
+  "$HOME/.config/rmpc"
+  "$HOME/.config/monkeyterm"
+  "$HOME/.config/systemd/user/mpd.service.d"
+  "$HOME/.cache/monkeyterm"
+  "$HOME/.local/state/ai-ask"
   "$HOME/.dotfiles_profile"
   "$HOME/.dotfiles_multiplexer"
+  "$HOME/.dotfiles_shell"
+  "$HOME/.dotfiles_extras"
 )
+if [[ "$IS_DESKTOP" == "true" ]]; then
+  CONFIGS_TO_REMOVE+=(
+    "$HOME/.config/sway"
+    "$HOME/.config/noctalia"
+    "$HOME/.config/kitty"
+    "$HOME/.config/concord"
+    "$HOME/.config/mpDris2"
+    "$HOME/.local/state/concord"
+    "$HOME/.local/state/noctalia"
+  )
+fi
+if [[ "$REMOVE_SECRETS" == "true" ]]; then
+  CONFIGS_TO_REMOVE+=("$HOME/.config/dotfiles/secrets.env")
+fi
 
 for cfg in "${CONFIGS_TO_REMOVE[@]}"; do
   rm -rf "$cfg"

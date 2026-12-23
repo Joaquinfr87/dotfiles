@@ -1,6 +1,8 @@
 # ==============================================================================
 # 05 - Rules for floating windows
 # ==============================================================================
+# Quick AI popup (ai-popup / bin/ai-ask)
+for_window [app_id="ai-popup"] floating enable, resize set 720 380, move position center
 for_window [app_id="nmtui-float"] floating enable, resize set 600 500
 for_window [app_id="cal-float"] floating enable, resize set 400 300
 for_window [app_id="pavucontrol"] floating enable, resize set 700 500

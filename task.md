@@ -1,0 +1,11 @@
+- [ ] | anadir instalacion de lenguajes en un submenu para seleccion, los lenguajes son los siguientes: rust, go, python, node
+- [ ] | anadir la opcion de instalar herdr o tmux de igual forma de ser un submenu de seleccion, puede que se quiera los dos
+- [ ] | reiniciar la config de nvim y crear una propia
+- [ ] | anadir un venta emergente tipo pop up, para aplicaciones que dejen editar o anadir texto mediante el uso de nvim
+- [ ] | investigar mas sobre la configuracion de grub
+- [ ] | anadir tambien la instalacion de monkeyterm fork mio
+- [ ] | anadir la instalacion de discord (concord) y correcta configuracion
+- [ ] | anadir instalacion de rmpc y correcta configuracion para que no colisione con otra app
+- [ ] | investigar el emoji picker de kitty
+- [ ] | crear un md donde se pueda revisar los bindkeys de la mayoria de la apps utilizadas (sway+noctalia, kitty, navegador trydactyl, opencode, herdr, tmux, )
+- [ ] | agregar la comunicacion de rmpc con noctalia para que se pueda ver que se esta tocando una musica

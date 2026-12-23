@@ -12,7 +12,7 @@ log_step "Installing modern CLI tools (Neovim, multiplexer, zoxide, eza, bat)"
 
 require_debian_13
 mkdir -p "$HOME/.local/bin"
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
 # 1. zoxide (smarter cd)
 if ! has_cmd zoxide; then
@@ -52,8 +52,22 @@ else
 fi
 
 # 4. Neovim (via Bob, falling back to the official prebuilt release)
-if ! has_cmd nvim; then
-  log_info "Installing Neovim..."
+# The configuration uses vim.pack and treesitter APIs from Neovim >= 0.12.
+neovim_is_supported() {
+  has_cmd nvim || return 1
+  local version major minor
+  version="$(nvim --version 2>/dev/null | head -n 1 | sed -E 's/.*v([0-9]+)\.([0-9]+).*/\1 \2/')"
+  read -r major minor <<<"$version"
+  [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
+  (( major > 0 || (major == 0 && minor >= 12) ))
+}
+
+if ! neovim_is_supported; then
+  if has_cmd nvim; then
+    log_warn "Neovim is older than 0.12; upgrading..."
+  else
+    log_info "Installing Neovim..."
+  fi
   if curl -fsSL https://raw.githubusercontent.com/MordechaiHadad/bob/master/scripts/install.sh | bash; then
     log_ok "Bob installed. Downloading Neovim stable..."
     "$HOME/.local/share/bob/nvim-bin/nvim" --version >/dev/null 2>&1 || bob use stable || true
@@ -63,8 +77,9 @@ if ! has_cmd nvim; then
     fi
   fi
 
-  if ! has_cmd nvim; then
+  if ! neovim_is_supported; then
     log_info "Downloading prebuilt Neovim release from GitHub..."
+    rm -f "$HOME/.local/bin/nvim"
     temp_tar="/tmp/nvim-linux-x86_64.tar.gz"
     curl -fsSL -o "$temp_tar" https://github.com/neovim/neovim/releases/latest/download/nvim-linux-x86_64.tar.gz
     mkdir -p "$HOME/.local"
@@ -74,6 +89,44 @@ if ! has_cmd nvim; then
   fi
 else
   log_ok "Neovim is already available: $(nvim --version | head -n 1)"
+fi
+
+# 4b. Neovim language/plugin dependencies (installed for both desktop and CLI)
+# rustup + rust-analyzer (Mason does not manage rust-analyzer in this config)
+if ! has_cmd rustup; then
+  log_info "Installing Rust toolchain via rustup..."
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path || log_warn "rustup installation failed."
+  export PATH="$HOME/.cargo/bin:$PATH"
+fi
+if has_cmd rustup; then
+  rustup show active-toolchain >/dev/null 2>&1 || rustup default stable || true
+  if ! rustup component list --installed 2>/dev/null | grep -q '^rust-analyzer'; then
+    log_info "Adding the rust-analyzer component..."
+    rustup component add rust-analyzer || log_warn "Could not add rust-analyzer."
+  else
+    log_ok "rust-analyzer is already installed."
+  fi
+else
+  log_warn "rustup is unavailable; rust-analyzer will not be installed."
+fi
+
+# tree-sitter-cli >= 0.26.1 (Debian's package is too old for nvim-treesitter)
+tree_sitter_is_supported() {
+  has_cmd tree-sitter || return 1
+  local version
+  version="$(tree-sitter --version 2>/dev/null | awk '{print $2}')"
+  [[ -n "$version" ]] || return 1
+  [[ "$(printf '%s\n' "0.26.1" "$version" | sort -V | head -n 1)" == "0.26.1" ]]
+}
+if ! tree_sitter_is_supported; then
+  if has_cmd cargo; then
+    log_info "Installing tree-sitter-cli >= 0.26.1 via Cargo..."
+    cargo install --locked --force tree-sitter-cli || log_warn "Could not install tree-sitter-cli."
+  else
+    log_warn "Cargo is unavailable; install tree-sitter-cli >= 0.26.1 manually."
+  fi
+else
+  log_ok "tree-sitter CLI is already supported: $(tree-sitter --version | head -n 1)"
 fi
 
 # 5. Lazygit

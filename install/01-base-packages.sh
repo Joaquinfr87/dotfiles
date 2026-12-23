@@ -28,6 +28,10 @@ BASE_PACKAGES=(
   ripgrep
   fd-find
   tree
+  lsof
+  procps
+  nodejs
+  npm
   htop
   fastfetch
   ca-certificates
